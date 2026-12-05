@@ -97,8 +97,14 @@ const POSE = {
 };
 
 bridge.log('page loaded, starting 3D');
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+// On the phone (the app provides IfaBridge): no antialiasing and 1x pixels, which is a quarter of the work
+// on a typical 2x screen. The browser keeps full quality.
+const onPhone = Boolean(window.IfaBridge);
+const renderer = new THREE.WebGLRenderer({ antialias: !onPhone, alpha: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(onPhone ? 1 : Math.min(window.devicePixelRatio, 2));
+// A GPU that runs out of memory drops the whole 3D context and the canvas goes black, without any error.
+renderer.domElement.addEventListener('webglcontextlost', () => bridge.log('error: the GPU dropped the 3D context (out of memory?)'));
+renderer.domElement.addEventListener('webglcontextrestored', () => bridge.log('3D context restored'));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 document.body.appendChild(renderer.domElement);
 
@@ -311,8 +317,15 @@ function updateMood(phase, dt) {
 
 // === Main loop ===
 const clock = new THREE.Clock();
+let frames = 0, fpsSince = performance.now(), fpsReports = 0;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
+  // Report the frame rate a few times after the character appears, to see whether the device keeps up.
+  frames++;
+  if (vrm && fpsReports < 3 && performance.now() - fpsSince > 5000) {
+    bridge.log(`${Math.round(frames * 1000 / (performance.now() - fpsSince))} frames a second`);
+    frames = 0; fpsSince = performance.now(); fpsReports++;
+  }
   // Inside the app the page can start at 0x0 before its tab has a size; catch up as soon as it has one.
   if (renderer.domElement.clientWidth !== window.innerWidth || renderer.domElement.clientHeight !== window.innerHeight) layout();
   controls.update();
@@ -363,6 +376,7 @@ loader().loadAsync(MODEL_URL).then(async (gltf) => {
     talkingAction.setLoop(THREE.LoopRepeat, Infinity);
   }
   playNextIdle(0.5);
+  frames = 0; fpsSince = performance.now();
   bridge.log(`ready (${idleClips.length} idle animations, talking ${talkingClip ? 'yes' : 'no'}); ` +
     `screen ${window.innerWidth}x${window.innerHeight} at ${window.devicePixelRatio}x, head at ${headY.toFixed(2)} m, ` +
     `camera ${camera.position.toArray().map((v) => v.toFixed(2)).join(',')}, WebGL ${renderer.capabilities.isWebGL2 ? 2 : 1}`);
