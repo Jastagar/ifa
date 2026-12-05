@@ -325,6 +325,7 @@ renderer.setAnimationLoop(() => {
   if (vrm && fpsReports < 3 && performance.now() - fpsSince > 5000) {
     bridge.log(`${Math.round(frames * 1000 / (performance.now() - fpsSince))} frames a second`);
     frames = 0; fpsSince = performance.now(); fpsReports++;
+    if (fpsReports === 1) reportDrawing();
   }
   // Inside the app the page can start at 0x0 before its tab has a size; catch up as soon as it has one.
   if (renderer.domElement.clientWidth !== window.innerWidth || renderer.domElement.clientHeight !== window.innerHeight) layout();
@@ -344,6 +345,22 @@ renderer.setAnimationLoop(() => {
   }
   renderer.render(scene, camera);
 });
+
+// What the GPU actually drew last frame, for when she loads but doesn't show.
+function reportDrawing() {
+  renderer.render(scene, camera);
+  const gl = renderer.getContext();
+  const pixel = new Uint8Array(4);
+  gl.readPixels(gl.drawingBufferWidth >> 1, gl.drawingBufferHeight >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+  const head = vrm.humanoid.getNormalizedBoneNode('head').getWorldPosition(new THREE.Vector3()).project(camera);
+  let meshes = 0, visible = 0;
+  vrm.scene.traverse((o) => { if (o.isMesh) { meshes++; if (o.visible) visible++; } });
+  const info = renderer.info;
+  bridge.log(`drawn: ${info.render.calls} calls, ${info.render.triangles} triangles, ${info.programs?.length ?? '?'} shaders, ` +
+    `${visible}/${meshes} meshes visible, head on screen at ${head.x.toFixed(2)},${head.y.toFixed(2)} (depth ${head.z.toFixed(2)}), ` +
+    `centre pixel ${pixel.join(',')}, GL error ${gl.getError()}, buffer ${gl.drawingBufferWidth}x${gl.drawingBufferHeight}, ` +
+    `GPU ${gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)}`);
+}
 
 // === Load the character ===
 loader().loadAsync(MODEL_URL).then(async (gltf) => {
