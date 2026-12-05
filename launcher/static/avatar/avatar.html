@@ -40,6 +40,7 @@
 </script>
 <div id="subtitle"></div>
 <div id="view-tools">
+  <button id="flip" type="button" title="Do a somersault">Flip</button>
   <button id="lock" type="button" aria-pressed="false" title="Stop touches from moving the camera">Lock</button>
   <button id="reset" type="button" title="Back to the default view">Reset view</button>
 </div>
@@ -338,6 +339,86 @@ function blinkValue(dt) {
   return blinkProgress < 0.3 ? blinkProgress / 0.3 : 1 - (blinkProgress - 0.3) / 0.7;
 }
 
+// === Somersault: the page moves her itself, no animation file ===
+// She crouches, jumps, turns once backwards around her hips with her knees and arms tucked, and lands.
+// The camera pulls back for it (her whole body has to fit) and returns to your view afterwards.
+const FLIP_SECONDS = 1.4;
+const FLIP_HEIGHT = 0.4;           // metres up at the top of the jump
+const FLIP_CAMERA_DISTANCE = 3.6;  // far enough for the whole body to fit while she tumbles
+let flip = null;
+
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+const smooth = (x) => x * x * (3 - 2 * x);
+
+// FLIP-POSE-START
+function tuckBones(THREE, humanoid, amount) {
+  // Each rotation is in the bone's parent frame, added on top of the pose the animation gave it.
+  const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0);
+  const turn = (name, axis, angle) => {
+    const bone = humanoid.getNormalizedBoneNode(name);
+    if (bone) bone.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, angle * amount));
+  };
+  turn('spine', X, -0.5);
+  turn('chest', X, -0.3);
+  for (const side of ['left', 'right']) {
+    const toFront = side === 'left' ? -1 : 1; // the elbow bends forward the opposite way on each side
+    turn(`${side}UpperLeg`, X, 1.7);
+    turn(`${side}LowerLeg`, X, -2.0);
+    turn(`${side}UpperArm`, X, 0.8);
+    turn(`${side}LowerArm`, Y, 0.6 * toFront);
+  }
+}
+// FLIP-POSE-END
+
+function startFlip() {
+  if (!vrm || flip) return;
+  const pivot = vrm.humanoid.getNormalizedBoneNode('hips').getWorldPosition(new THREE.Vector3());
+  const toCamera = camera.position.clone().sub(controls.target);
+  const targetTo = new THREE.Vector3(pivot.x, 0.95, pivot.z);
+  flip = {
+    start: performance.now(), pivot, rest: vrm.scene.position.clone(),
+    camFrom: camera.position.clone(), targetFrom: controls.target.clone(),
+    targetTo, camTo: targetTo.clone().add(toCamera.setLength(Math.max(toCamera.length(), FLIP_CAMERA_DISTANCE))),
+    wasLocked: !controls.enabled,
+  };
+  controls.enabled = false;
+  document.getElementById('flip').disabled = true;
+}
+
+function stepFlip(now) {
+  const u = (now - flip.start) / (FLIP_SECONDS * 1000);
+  if (u >= 1) return endFlip();
+  const air = clamp01((u - 0.15) / 0.7); // 0.15 to 0.85 of the time is in the air
+  const crouch = Math.sin(Math.PI * clamp01(u / 0.15)) + Math.sin(Math.PI * clamp01((u - 0.85) / 0.15));
+  const tuck = Math.max(Math.min(1, 2.2 * Math.sin(Math.PI * air)), crouch * 0.4);
+  tuckBones(THREE, vrm.humanoid, tuck);
+
+  // Turn around the hips, not the feet: the body's position is moved to keep the hips where they were.
+  const angle = -2 * Math.PI * smooth(air);
+  vrm.scene.rotation.x = angle;
+  vrm.scene.position.copy(flip.rest).sub(flip.pivot)
+    .applyMatrix4(new THREE.Matrix4().makeRotationX(angle)).add(flip.pivot);
+  vrm.scene.position.y += FLIP_HEIGHT * 4 * air * (1 - air) - 0.12 * crouch;
+
+  const k = smooth(clamp01(Math.min(u / 0.25, (1 - u) / 0.25)));
+  camera.position.lerpVectors(flip.camFrom, flip.camTo, k);
+  controls.target.lerpVectors(flip.targetFrom, flip.targetTo, k);
+  controls.update();
+}
+
+function endFlip() {
+  vrm.scene.rotation.x = 0;
+  vrm.scene.position.copy(flip.rest);
+  camera.position.copy(flip.camFrom);
+  controls.target.copy(flip.targetFrom);
+  controls.enabled = !flip.wasLocked;
+  controls.update();
+  document.getElementById('flip').disabled = false;
+  flip = null;
+}
+
+document.getElementById('flip').addEventListener('click', startFlip);
+
 // === Reacting to Ifa: head tilt, glances, sleepiness ===
 const mood = { tiltZ: 0, turnY: 0, nodX: 0, glanceX: 0, glanceY: 0, sleepy: 1 };
 let saccade = { x: 0, y: 0 }, nextSaccade = 1;
@@ -384,6 +465,7 @@ renderer.setAnimationLoop(() => {
     // The idle animations move her hips around the floor; keep her where she stands (height still moves).
     const hips = vrm.humanoid.getNormalizedBoneNode('hips');
     if (hips && hipsRest) { hips.position.x = hipsRest.x; hips.position.z = hipsRest.z; }
+    if (flip) stepFlip(performance.now());
     updateMood(phase, dt);
     updateMouth(speaking);
     setExpression('blink', Math.max(blinkValue(dt), mood.sleepy * 0.75));
