@@ -96,7 +96,6 @@ const POSE = {
          leftLowerArm: [0, -Math.PI * 0.1, 0], rightLowerArm: [0, Math.PI * 0.1, 0] },
 };
 
-bridge.log('page loaded, starting 3D');
 // On the phone (the app provides IfaBridge): no antialiasing and 1x pixels, which is a quarter of the work
 // on a typical 2x screen. The browser keeps full quality.
 const onPhone = Boolean(window.IfaBridge);
@@ -371,16 +370,8 @@ function updateMood(phase, dt) {
 
 // === Main loop ===
 const clock = new THREE.Clock();
-let frames = 0, fpsSince = performance.now(), fpsReports = 0;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
-  // Report the frame rate a few times after the character appears, to see whether the device keeps up.
-  frames++;
-  if (vrm && fpsReports < 3 && performance.now() - fpsSince > 5000) {
-    bridge.log(`${Math.round(frames * 1000 / (performance.now() - fpsSince))} frames a second`);
-    frames = 0; fpsSince = performance.now(); fpsReports++;
-    if (fpsReports === 1) reportDrawing();
-  }
   // Inside the app the page can start at 0x0 before its tab has a size; catch up as soon as it has one.
   if (renderer.domElement.clientWidth !== window.innerWidth || renderer.domElement.clientHeight !== window.innerHeight) layout();
   controls.update();
@@ -404,52 +395,6 @@ renderer.setAnimationLoop(() => {
   // Straight after rendering, while the picture is still in the canvas's buffer.
   if (mirrorContext) mirrorContext.drawImage(renderer.domElement, 0, 0);
 });
-
-// What the GPU actually drew last frame, for when she loads but doesn't show.
-function reportDrawing() {
-  renderer.render(scene, camera);
-  const gl = renderer.getContext();
-  const pixel = new Uint8Array(4);
-  gl.readPixels(gl.drawingBufferWidth >> 1, gl.drawingBufferHeight >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-  // A 5x5 grid of pixels, top row first, as hex: a tiny picture of what was drawn.
-  const grid = [];
-  for (let row = 4; row >= 0; row--) {
-    const cells = [];
-    for (let col = 0; col < 5; col++) {
-      const p = new Uint8Array(4);
-      gl.readPixels(Math.round((col + 0.5) * gl.drawingBufferWidth / 5), Math.round((row + 0.5) * gl.drawingBufferHeight / 5), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p);
-      cells.push([...p.slice(0, 3)].map((v) => v.toString(16).padStart(2, '0')).join(''));
-    }
-    grid.push(cells.join(' '));
-  }
-  const head = vrm.humanoid.getNormalizedBoneNode('head').getWorldPosition(new THREE.Vector3()).project(camera);
-  let meshes = 0, visible = 0;
-  vrm.scene.traverse((o) => { if (o.isMesh) { meshes++; if (o.visible) visible++; } });
-  const info = renderer.info;
-  bridge.log(`drawn: ${info.render.calls} calls, ${info.render.triangles} triangles, ${info.programs?.length ?? '?'} shaders, ` +
-    `${visible}/${meshes} meshes visible, head on screen at ${head.x.toFixed(2)},${head.y.toFixed(2)} (depth ${head.z.toFixed(2)}), ` +
-    `centre pixel ${pixel.join(',')}, GL error ${gl.getError()}, buffer ${gl.drawingBufferWidth}x${gl.drawingBufferHeight}, ` +
-    `GPU ${gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)}`);
-  bridge.log(`pixels: ${grid.join(' / ')}`);
-  // Is the canvas actually on the page, sized, visible and on top?
-  if (mirrorContext) {
-    // What the visible 2D canvas holds, as the same 5x5 grid: it should match the WebGL one above.
-    const cells = [];
-    for (let row = 0; row < 5; row++) {
-      for (let col = 0; col < 5; col++) {
-        const p = mirrorContext.getImageData(Math.round((col + 0.5) * mirror.width / 5), Math.round((row + 0.5) * mirror.height / 5), 1, 1).data;
-        cells.push([...p.slice(0, 3)].map((v) => v.toString(16).padStart(2, '0')).join(''));
-      }
-    }
-    bridge.log(`mirror ${mirror.width}x${mirror.height}: ${cells.join(' ')}`);
-  }
-  const canvas = renderer.domElement, rect = canvas.getBoundingClientRect(), style = getComputedStyle(canvas);
-  const atCentre = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
-  bridge.log(`canvas: ${Math.round(rect.left)},${Math.round(rect.top)} ${Math.round(rect.width)}x${Math.round(rect.height)}, ` +
-    `display ${style.display}, visibility ${style.visibility}, opacity ${style.opacity}, in page ${document.body.contains(canvas)}, ` +
-    `at centre: ${atCentre ? atCentre.tagName + (atCentre.id ? '#' + atCentre.id : '') : 'nothing'}, ` +
-    `page ${document.documentElement.clientWidth}x${document.documentElement.clientHeight}, visible ${document.visibilityState}`);
-}
 
 // === Load the character ===
 loader().loadAsync(MODEL_URL).then(async (gltf) => {
@@ -484,10 +429,7 @@ loader().loadAsync(MODEL_URL).then(async (gltf) => {
     talkingAction.setLoop(THREE.LoopRepeat, Infinity);
   }
   playNextIdle(0.5);
-  frames = 0; fpsSince = performance.now();
-  bridge.log(`ready (${idleClips.length} idle animations, talking ${talkingClip ? 'yes' : 'no'}); ` +
-    `screen ${window.innerWidth}x${window.innerHeight} at ${window.devicePixelRatio}x, head at ${headY.toFixed(2)} m, ` +
-    `camera ${camera.position.toArray().map((v) => v.toFixed(2)).join(',')}, WebGL ${renderer.capabilities.isWebGL2 ? 2 : 1}`);
+  bridge.log(`ready (${idleClips.length} idle animations, talking ${talkingClip ? 'yes' : 'no'})`);
 }).catch((e) => bridge.log(`Couldn't load the character: ${e.message}`));
 </script>
 </body>
