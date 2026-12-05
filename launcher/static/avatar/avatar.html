@@ -13,10 +13,10 @@
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: radial-gradient(ellipse at 50% 30%, #3a2d55 0%, #15121d 75%); }
   canvas { display: block; }
-  #subtitle { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: min(560px, calc(100% - 32px));
+  #subtitle { z-index: 10; position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: min(560px, calc(100% - 32px));
               padding: 10px 16px; border-radius: 16px; background: rgba(20, 16, 30, 0.8); color: #f3eefc;
               font: 16px/1.4 system-ui, sans-serif; text-align: center; display: none; }
-  #view-tools { position: fixed; top: 12px; right: 12px; display: flex; gap: 8px; }
+  #view-tools { z-index: 10; position: fixed; top: 12px; right: 12px; display: flex; gap: 8px; }
   #view-tools button { padding: 6px 12px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 999px;
                        background: rgba(20, 16, 30, 0.7); color: #f3eefc; font: 13px system-ui, sans-serif; }
   #view-tools button[aria-pressed="true"] { background: rgba(140, 110, 220, 0.8); }
@@ -145,6 +145,18 @@ renderer.domElement.addEventListener('webglcontextrestored', () => bridge.log('3
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 document.body.appendChild(renderer.domElement);
 
+// On the phone the WebGL canvas is drawn correctly but never shows up on screen (seen on an Adreno 650 inside the
+// app's WebView). So each frame is copied onto an ordinary 2D canvas, which is what the screen shows; the WebGL
+// canvas stays underneath, still rendering. Touches go to the visible canvas.
+let mirror = null, mirrorContext = null;
+if (onPhone) {
+  mirror = document.createElement('canvas');
+  mirror.style.cssText = 'position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none;';
+  mirrorContext = mirror.getContext('2d', { alpha: false });
+  document.body.appendChild(mirror);
+}
+const surface = mirror || renderer.domElement; // what you see and touch
+
 const scene = new THREE.Scene();
 if (onPhone) scene.background = backdrop(); // the opaque canvas hides the page's own background
 const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
@@ -163,7 +175,7 @@ let expressionNames = new Set();
 // Camera controls: drag to turn around her, pinch or scroll to zoom, two fingers or right-drag to move.
 // The view is remembered on this device (the browser's or the app's own storage).
 const VIEW_KEY = 'ifa-avatar-view-2'; // -2: views saved before the narrow-screen framing are dropped
-const controls = new OrbitControls(camera, renderer.domElement);
+const controls = new OrbitControls(camera, surface);
 controls.enableDamping = true;
 controls.minDistance = 0.3;
 controls.maxDistance = 6;
@@ -218,6 +230,7 @@ document.getElementById('reset').addEventListener('click', () => {
 function layout() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h);
+  if (mirror) { mirror.width = renderer.domElement.width; mirror.height = renderer.domElement.height; }
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
@@ -388,6 +401,8 @@ renderer.setAnimationLoop(() => {
     vrm.update(dt);
   }
   renderer.render(scene, camera);
+  // Straight after rendering, while the picture is still in the canvas's buffer.
+  if (mirrorContext) mirrorContext.drawImage(renderer.domElement, 0, 0);
 });
 
 // What the GPU actually drew last frame, for when she loads but doesn't show.
@@ -417,6 +432,17 @@ function reportDrawing() {
     `GPU ${gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)}`);
   bridge.log(`pixels: ${grid.join(' / ')}`);
   // Is the canvas actually on the page, sized, visible and on top?
+  if (mirrorContext) {
+    // What the visible 2D canvas holds, as the same 5x5 grid: it should match the WebGL one above.
+    const cells = [];
+    for (let row = 0; row < 5; row++) {
+      for (let col = 0; col < 5; col++) {
+        const p = mirrorContext.getImageData(Math.round((col + 0.5) * mirror.width / 5), Math.round((row + 0.5) * mirror.height / 5), 1, 1).data;
+        cells.push([...p.slice(0, 3)].map((v) => v.toString(16).padStart(2, '0')).join(''));
+      }
+    }
+    bridge.log(`mirror ${mirror.width}x${mirror.height}: ${cells.join(' ')}`);
+  }
   const canvas = renderer.domElement, rect = canvas.getBoundingClientRect(), style = getComputedStyle(canvas);
   const atCentre = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
   bridge.log(`canvas: ${Math.round(rect.left)},${Math.round(rect.top)} ${Math.round(rect.width)}x${Math.round(rect.height)}, ` +
