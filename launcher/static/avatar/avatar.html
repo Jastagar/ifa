@@ -100,7 +100,24 @@ bridge.log('page loaded, starting 3D');
 // On the phone (the app provides IfaBridge): no antialiasing and 1x pixels, which is a quarter of the work
 // on a typical 2x screen. The browser keeps full quality.
 const onPhone = Boolean(window.IfaBridge);
-const renderer = new THREE.WebGLRenderer({ antialias: !onPhone, alpha: true, powerPreference: 'high-performance' });
+// Opaque canvas on the phone: on some Android GPUs (seen on an Adreno 650) a see-through WebGL canvas
+// renders correctly but is shown as fully transparent, so the character never appears.
+// The page's radial gradient, painted into a texture for the scene background.
+function backdrop() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256; canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  const gradient = ctx.createRadialGradient(128, 154, 0, 128, 154, 420);
+  gradient.addColorStop(0, '#3a2d55');
+  gradient.addColorStop(1, '#15121d');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 256, 512);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+const renderer = new THREE.WebGLRenderer({ antialias: !onPhone, alpha: !onPhone, powerPreference: 'high-performance' });
 renderer.setPixelRatio(onPhone ? 1 : Math.min(window.devicePixelRatio, 2));
 // A GPU that runs out of memory drops the whole 3D context and the canvas goes black, without any error.
 renderer.domElement.addEventListener('webglcontextlost', () => bridge.log('error: the GPU dropped the 3D context (out of memory?)'));
@@ -109,6 +126,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
+if (onPhone) scene.background = backdrop(); // the opaque canvas hides the page's own background
 const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
 const sun = new THREE.DirectionalLight(0xffffff, Math.PI * 0.9);
 sun.position.set(0.6, 1.5, 2);
