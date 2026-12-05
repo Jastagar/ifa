@@ -16,6 +16,10 @@
   #subtitle { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: min(560px, calc(100% - 32px));
               padding: 10px 16px; border-radius: 16px; background: rgba(20, 16, 30, 0.8); color: #f3eefc;
               font: 16px/1.4 system-ui, sans-serif; text-align: center; display: none; }
+  #view-tools { position: fixed; top: 12px; right: 12px; display: flex; gap: 8px; }
+  #view-tools button { padding: 6px 12px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 999px;
+                       background: rgba(20, 16, 30, 0.7); color: #f3eefc; font: 13px system-ui, sans-serif; }
+  #view-tools button[aria-pressed="true"] { background: rgba(140, 110, 220, 0.8); }
 </style>
 <script type="importmap">
 {
@@ -30,9 +34,14 @@
 </head>
 <body>
 <div id="subtitle"></div>
+<div id="view-tools">
+  <button id="lock" type="button" aria-pressed="false" title="Stop touches from moving the camera">Lock</button>
+  <button id="reset" type="button" title="Back to the default view">Reset view</button>
+</div>
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { VRMAnimationLoaderPlugin, createVRMAnimationClip } from '@pixiv/three-vrm-animation';
 
@@ -100,18 +109,68 @@ let mixer = null;
 let headY = 1.35;
 let expressionNames = new Set();
 
+// Camera controls: drag to turn around her, pinch or scroll to zoom, two fingers or right-drag to move.
+// The view is remembered on this device (the browser's or the app's own storage).
+const VIEW_KEY = 'ifa-avatar-view';
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.minDistance = 0.3;
+controls.maxDistance = 6;
+controls.screenSpacePanning = true;
+controls.addEventListener('end', saveView);
+
+function storage(action) {
+  try { return action(window.localStorage); } catch { return null; } // blocked or unavailable: just don't remember
+}
+
+function saveView() {
+  storage((s) => s.setItem(VIEW_KEY, JSON.stringify({
+    position: camera.position.toArray(), target: controls.target.toArray(), locked: !controls.enabled,
+  })));
+}
+
+function defaultView() {
+  // Head and shoulders down to the waist; a little further back on wide screens.
+  const distance = camera.aspect < 0.8 ? 1.5 : 1.15;
+  camera.position.set(0, headY - 0.22, distance);
+  controls.target.set(0, headY - 0.27, 0);
+  controls.update();
+}
+
+function restoreView() {
+  const saved = storage((s) => JSON.parse(s.getItem(VIEW_KEY) || 'null'));
+  if (saved?.position && saved?.target) {
+    camera.position.fromArray(saved.position);
+    controls.target.fromArray(saved.target);
+    controls.update();
+  } else {
+    defaultView();
+  }
+  setLocked(Boolean(saved?.locked));
+}
+
+function setLocked(locked) {
+  controls.enabled = !locked;
+  document.getElementById('lock').setAttribute('aria-pressed', String(locked));
+  document.getElementById('lock').textContent = locked ? 'Locked' : 'Lock';
+}
+
+document.getElementById('lock').addEventListener('click', () => { setLocked(controls.enabled); saveView(); });
+document.getElementById('reset').addEventListener('click', () => {
+  defaultView();
+  storage((s) => s.removeItem(VIEW_KEY));
+  if (!controls.enabled) saveView(); // keep the lock
+});
+
 function layout() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h);
   camera.aspect = w / h;
-  // Head and shoulders down to the waist; a little further back on wide screens.
-  const distance = camera.aspect < 0.8 ? 1.5 : 1.15;
-  camera.position.set(0, headY - 0.22, distance);
-  camera.lookAt(0, headY - 0.27, 0);
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', layout);
 layout();
+restoreView();
 
 function loader() {
   const l = new GLTFLoader();
@@ -248,6 +307,7 @@ function updateMood(phase, dt) {
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
+  controls.update();
   updateSubtitle();
   if (vrm && mixer) {
     const phase = bridge.phase();
@@ -282,7 +342,7 @@ loader().loadAsync(MODEL_URL).then(async (gltf) => {
   scene.add(vrm.scene);
   vrm.scene.updateMatrixWorld(true);
   headY = vrm.humanoid.getNormalizedBoneNode('head').getWorldPosition(new THREE.Vector3()).y;
-  layout();
+  restoreView();
 
   expressionNames = new Set((vrm.expressionManager?.expressions || []).map((e) => e.expressionName));
   if (vrm.lookAt) vrm.lookAt.target = gaze;
