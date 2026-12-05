@@ -16,6 +16,7 @@
   #subtitle { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: min(560px, calc(100% - 32px));
               padding: 10px 16px; border-radius: 16px; background: rgba(20, 16, 30, 0.8); color: #f3eefc;
               font: 16px/1.4 system-ui, sans-serif; text-align: center; display: none; }
+  #frame-counter { position: fixed; top: 12px; left: 12px; color: #9fe6a0; font: 12px monospace; }
   #view-tools { position: fixed; top: 12px; right: 12px; display: flex; gap: 8px; }
   #view-tools button { padding: 6px 12px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 999px;
                        background: rgba(20, 16, 30, 0.7); color: #f3eefc; font: 13px system-ui, sans-serif; }
@@ -39,6 +40,7 @@
   window.addEventListener('unhandledrejection', (e) => window.IfaBridge?.log(`error: ${e.reason?.message || e.reason}`));
 </script>
 <div id="subtitle"></div>
+<div id="frame-counter"></div>
 <div id="view-tools">
   <button id="lock" type="button" aria-pressed="false" title="Stop touches from moving the camera">Lock</button>
   <button id="reset" type="button" title="Back to the default view">Reset view</button>
@@ -355,11 +357,14 @@ function updateMood(phase, dt) {
 
 // === Main loop ===
 const clock = new THREE.Clock();
-let frames = 0, fpsSince = performance.now(), fpsReports = 0;
+let frames = 0, fpsSince = performance.now(), fpsReports = 0, totalFrames = 0;
+const frameCounter = document.getElementById('frame-counter');
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
   // Report the frame rate a few times after the character appears, to see whether the device keeps up.
   frames++;
+  // Visible proof that the page itself redraws: if this ticks but there's no character, the 3D canvas isn't shown.
+  if (++totalFrames % 10 === 0) frameCounter.textContent = `3D frame ${totalFrames}${vrm ? '' : ' (loading)'}`;
   if (vrm && fpsReports < 3 && performance.now() - fpsSince > 5000) {
     bridge.log(`${Math.round(frames * 1000 / (performance.now() - fpsSince))} frames a second`);
     frames = 0; fpsSince = performance.now(); fpsReports++;
@@ -410,6 +415,13 @@ function reportDrawing() {
     `centre pixel ${pixel.join(',')}, GL error ${gl.getError()}, buffer ${gl.drawingBufferWidth}x${gl.drawingBufferHeight}, ` +
     `GPU ${gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)}`);
   bridge.log(`pixels: ${grid.join(' / ')}`);
+  // Is the canvas actually on the page, sized, visible and on top?
+  const canvas = renderer.domElement, rect = canvas.getBoundingClientRect(), style = getComputedStyle(canvas);
+  const atCentre = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
+  bridge.log(`canvas: ${Math.round(rect.left)},${Math.round(rect.top)} ${Math.round(rect.width)}x${Math.round(rect.height)}, ` +
+    `display ${style.display}, visibility ${style.visibility}, opacity ${style.opacity}, in page ${document.body.contains(canvas)}, ` +
+    `at centre: ${atCentre ? atCentre.tagName + (atCentre.id ? '#' + atCentre.id : '') : 'nothing'}, ` +
+    `page ${document.documentElement.clientWidth}x${document.documentElement.clientHeight}, visible ${document.visibilityState}`);
 }
 
 // === Load the character ===
