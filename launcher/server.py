@@ -186,6 +186,7 @@ class Launcher:
         secrets_found = [values[k] for k in secret_keys if values.get(k)]
         # The pairing code may come from .phone_token rather than .env, so add it explicitly.
         secrets_found.append(str((checks.get("phone") or {}).get("pairing_code") or ""))
+        secrets_found.append(self.avatar_key)
         return build_report(self.log.text(), checks, self.setup_steps(), secrets_found, max_chars or MAX_CHARS)
 
     def share_logs(self) -> dict:

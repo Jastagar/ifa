@@ -37,8 +37,8 @@ def _log_env_summary() -> None:
     for k, v in sorted(os.environ.items()):
         if k.startswith(interesting_prefixes) or k in interesting_exact:
             display = v
-            if k == "HF_TOKEN" and v:
-                display = f"{v[:4]}…{v[-4:]} (masked)" if len(v) > 8 else "(set, masked)"
+            if v and any(word in k for word in ("TOKEN", "KEY", "SECRET", "PASSWORD")):
+                display = "(set, hidden)"
             rows.append((k, display))
 
     if not rows:
