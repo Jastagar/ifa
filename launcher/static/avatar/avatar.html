@@ -16,7 +16,6 @@
   #subtitle { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: min(560px, calc(100% - 32px));
               padding: 10px 16px; border-radius: 16px; background: rgba(20, 16, 30, 0.8); color: #f3eefc;
               font: 16px/1.4 system-ui, sans-serif; text-align: center; display: none; }
-  #frame-counter { position: fixed; top: 12px; left: 12px; color: #9fe6a0; font: 12px monospace; }
   #view-tools { position: fixed; top: 12px; right: 12px; display: flex; gap: 8px; }
   #view-tools button { padding: 6px 12px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 999px;
                        background: rgba(20, 16, 30, 0.7); color: #f3eefc; font: 13px system-ui, sans-serif; }
@@ -40,7 +39,6 @@
   window.addEventListener('unhandledrejection', (e) => window.IfaBridge?.log(`error: ${e.reason?.message || e.reason}`));
 </script>
 <div id="subtitle"></div>
-<div id="frame-counter"></div>
 <div id="view-tools">
   <button id="lock" type="button" aria-pressed="false" title="Stop touches from moving the camera">Lock</button>
   <button id="reset" type="button" title="Back to the default view">Reset view</button>
@@ -158,12 +156,13 @@ scene.add(gaze);
 
 let vrm = null;
 let mixer = null;
+let hipsRest = null; // where the hips start, to cancel the animations' sideways drift
 let headY = 1.35;
 let expressionNames = new Set();
 
 // Camera controls: drag to turn around her, pinch or scroll to zoom, two fingers or right-drag to move.
 // The view is remembered on this device (the browser's or the app's own storage).
-const VIEW_KEY = 'ifa-avatar-view';
+const VIEW_KEY = 'ifa-avatar-view-2'; // -2: views saved before the narrow-screen framing are dropped
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.minDistance = 0.3;
@@ -182,8 +181,10 @@ function saveView() {
 }
 
 function defaultView() {
-  // Head and shoulders down to the waist; a little further back on wide screens.
-  const distance = camera.aspect < 0.8 ? 1.5 : 1.15;
+  // Head to waist (about 0.8 m tall) and at least 0.7 m wide, whichever needs the camera further back:
+  // a narrow phone screen needs the width, or her swaying takes her out of the picture.
+  const halfView = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const distance = Math.max(0.4 / halfView, 0.35 / (halfView * camera.aspect));
   camera.position.set(0, headY - 0.22, distance);
   controls.target.set(0, headY - 0.27, 0);
   controls.update();
@@ -357,14 +358,11 @@ function updateMood(phase, dt) {
 
 // === Main loop ===
 const clock = new THREE.Clock();
-let frames = 0, fpsSince = performance.now(), fpsReports = 0, totalFrames = 0;
-const frameCounter = document.getElementById('frame-counter');
+let frames = 0, fpsSince = performance.now(), fpsReports = 0;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
   // Report the frame rate a few times after the character appears, to see whether the device keeps up.
   frames++;
-  // Visible proof that the page itself redraws: if this ticks but there's no character, the 3D canvas isn't shown.
-  if (++totalFrames % 10 === 0) frameCounter.textContent = `3D frame ${totalFrames}${vrm ? '' : ' (loading)'}`;
   if (vrm && fpsReports < 3 && performance.now() - fpsSince > 5000) {
     bridge.log(`${Math.round(frames * 1000 / (performance.now() - fpsSince))} frames a second`);
     frames = 0; fpsSince = performance.now(); fpsReports++;
@@ -379,6 +377,9 @@ renderer.setAnimationLoop(() => {
     const speaking = phase === 'SPEAKING';
     setTalking(speaking);
     mixer.update(dt);
+    // The idle animations move her hips around the floor; keep her where she stands (height still moves).
+    const hips = vrm.humanoid.getNormalizedBoneNode('hips');
+    if (hips && hipsRest) { hips.position.x = hipsRest.x; hips.position.z = hipsRest.z; }
     updateMood(phase, dt);
     updateMouth(speaking);
     setExpression('blink', Math.max(blinkValue(dt), mood.sleepy * 0.75));
@@ -445,6 +446,7 @@ loader().loadAsync(MODEL_URL).then(async (gltf) => {
   headY = vrm.humanoid.getNormalizedBoneNode('head').getWorldPosition(new THREE.Vector3()).y;
   restoreView();
 
+  hipsRest = vrm.humanoid.getNormalizedBoneNode('hips')?.position.clone() ?? null;
   expressionNames = new Set((vrm.expressionManager?.expressions || []).map((e) => e.expressionName));
   if (vrm.lookAt) vrm.lookAt.target = gaze;
   mixer = new THREE.AnimationMixer(vrm.scene);
