@@ -27,6 +27,7 @@ from ifa.services.ollama_client import chat, check_health
 from ifa.services.tts_service import TTSService
 from ifa.services.activation_server import start_activation_server
 from ifa.services.phone_server import PhoneTTS, start_phone_server
+from ifa.services.presence import IDLE, PRESENCE, THINKING, start_avatar_server
 from ifa.tools import register_all
 from ifa.tools.n8n import N8nConfigError, load_n8n_config
 from ifa.voice.input import VoiceInput, init_input
@@ -57,6 +58,7 @@ def run_turn(
     filler_delay: float = FILLER_DELAY_SEC,
 ) -> latency.TurnTimer:
     timer = latency.claim_or_begin("text")
+    PRESENCE.set_phase(THINKING)
     answer_started = threading.Event()
     filler_played = False
     speech_order = threading.Lock()
@@ -80,14 +82,18 @@ def run_turn(
         with speech_order:
             timer.mark("first_sentence")
             answer_started.set()
+            PRESENCE.subtitle(sentence)
             on_sentence(sentence)
 
     agent_future = executor.submit(
         agent_turn_stream, user_input, ctx, memory, on_answer_sentence, play_filler
     )
-    if not answer_started.wait(timeout=filler_delay):
-        play_filler()
-    agent_future.result()
+    try:
+        if not answer_started.wait(timeout=filler_delay):
+            play_filler()
+        agent_future.result()
+    finally:
+        PRESENCE.set_phase(IDLE)
     return timer
 
 
@@ -280,6 +286,7 @@ def run() -> None:
 
     if os.environ.get("IFA_API_ENABLED", "1").lower() not in {"0", "false", "no", "off"}:
         start_activation_server(notifications)
+    start_avatar_server()
 
     turns: queue.Queue = queue.Queue()
 

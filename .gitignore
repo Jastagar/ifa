@@ -35,3 +35,6 @@ google_credentials.json
 .launcher_key
 # Recordings of your voice for speech-to-text training. Never commit.
 /stt_data/
+
+# The avatar character, downloaded from Aikeya on first use (its licence forbids redistribution)
+/launcher/static/avatar/aikeya/

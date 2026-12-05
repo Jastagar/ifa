@@ -13,6 +13,7 @@ import numpy as np
 
 from ifa.services.notifications import URGENT_ANNOUNCEMENT, parse_settings
 from ifa.services import announcements, transcripts
+from ifa.services.presence import IDLE, LISTENING, PHONE_DELAY_SEC, PRESENCE
 from ifa.services.pairing import lan_address, load_pairing_code
 
 PROTOCOL_VERSION = 1
@@ -130,6 +131,7 @@ class PhoneSession:
 
     def send_audio(self, audio: np.ndarray, sample_rate: int) -> None:
         pcm = to_pcm16(audio)
+        PRESENCE.heard(audio, sample_rate, delay=PHONE_DELAY_SEC)
         self.send_json({"type": "audio", "sampleRate": int(sample_rate)})
         step = AUDIO_FRAME_SAMPLES * 2
         for start in range(0, len(pcm), step):
@@ -151,6 +153,7 @@ class PhoneSession:
             self._run_say(say)
             return
         self._expect_reply = followup and self.server.followup_sec > 0
+        PRESENCE.set_phase(IDLE)
         self.send_json({
             "type": "turn_end",
             "followup": followup and self.server.followup_sec > 0,
@@ -344,6 +347,7 @@ class PhoneSession:
         self._cancelled = False
         self._capturing = True
         self.send_json({"type": "listening"})
+        PRESENCE.set_phase(LISTENING)
         threading.Thread(
             target=self._capture, args=(start_timeout_ms, options or {}), name="ifa-phone-capture", daemon=True
         ).start()

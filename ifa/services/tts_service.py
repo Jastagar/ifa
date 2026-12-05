@@ -16,6 +16,7 @@ if perth.PerthImplicitWatermarker is None:
 from chatterbox.tts_turbo import ChatterboxTurboTTS
 from rich.console import Console
 
+from ifa.services.presence import PRESENCE
 from ifa.utils import latency
 from ifa.utils.devices import resolve_device
 from ifa.utils.sentences import split_sentences
@@ -171,6 +172,7 @@ class TTSService:
                         )
                         stream.start()
                     latency.current().audio_started(source_text)
+                    PRESENCE.heard(audio, self.model.sr, delay=stream.latency)
                     stream.write(audio)
                 elif completed is not None:
                     with self._lock:

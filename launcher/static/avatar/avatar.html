@@ -1,0 +1,302 @@
+<!doctype html>
+<!--
+  Ifa's avatar: a VRM character that idles, talks and lip-syncs to Ifa's voice.
+  The animation, blink and lip-sync logic is ported from Aikeya (MIT, github.com/aikeyaorg/aikeya,
+  src/lib/components/vrm/VrmModel.svelte and src/lib/services/lipsync/analyzer.ts).
+  The phone app passes Ifa's state and the spectrum of the voice now playing through window.IfaBridge.
+  In the launcher, the page gets the same from Ifa's avatar stream (?port=&key= in the URL).
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: radial-gradient(ellipse at 50% 30%, #3a2d55 0%, #15121d 75%); }
+  canvas { display: block; }
+  #subtitle { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: min(560px, calc(100% - 32px));
+              padding: 10px 16px; border-radius: 16px; background: rgba(20, 16, 30, 0.8); color: #f3eefc;
+              font: 16px/1.4 system-ui, sans-serif; text-align: center; display: none; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./lib/three/three.module.js",
+    "three/addons/": "./lib/three/examples/jsm/",
+    "@pixiv/three-vrm": "./lib/three-vrm/three-vrm.module.min.js",
+    "@pixiv/three-vrm-animation": "./lib/three-vrm-animation/three-vrm-animation.module.min.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="subtitle"></div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+import { VRMAnimationLoaderPlugin, createVRMAnimationClip } from '@pixiv/three-vrm-animation';
+
+// In the launcher: follow Ifa's avatar stream. Off (sleepy) while Ifa isn't running.
+function streamBridge() {
+  const params = new URLSearchParams(location.search);
+  if (!params.get('key')) return null;
+  const off = { phase: 'STOPPED', bands: null, subtitle: '' };
+  let state = off;
+  const connect = () => {
+    const ws = new WebSocket(`ws://${location.hostname}:${params.get('port') || 8791}/avatar?key=${encodeURIComponent(params.get('key'))}`);
+    ws.onmessage = (e) => { state = JSON.parse(e.data); };
+    ws.onclose = () => { state = off; setTimeout(connect, 2000); };
+  };
+  connect();
+  return {
+    phase: () => state.phase,
+    bands: () => (state.bands ? state.bands.join(',') : ''),
+    subtitle: () => state.subtitle,
+    log: (t) => console.log('[avatar]', t),
+  };
+}
+
+const bridge = window.IfaBridge || streamBridge() || { phase: () => 'IDLE', bands: () => '', log: (t) => console.log(t) };
+const subtitleBox = document.getElementById('subtitle');
+let shownSubtitle = '';
+
+// The phone app draws its own subtitle; in the browser the page does.
+function updateSubtitle() {
+  const text = bridge.subtitle ? bridge.subtitle() : '';
+  if (text === shownSubtitle) return;
+  shownSubtitle = text;
+  subtitleBox.textContent = text;
+  subtitleBox.style.display = text ? 'block' : 'none';
+}
+const ASSETS = './aikeya/';
+const MODEL_URL = ASSETS + 'models/utsuwa.vrm';
+const IDLE_URLS = ['idle', 'idle_2', 'idle_3', 'idle_4', 'idle_5'].map((n) => `${ASSETS}animations/${n}.vrma`);
+const TALKING_URL = ASSETS + 'animations/talking.vrma';
+const ASLEEP = new Set(['STOPPED', 'SEARCHING', 'CONNECTING']);
+
+// Arms relaxed at the sides, used until the first animation arrives (Aikeya's VRM_POSE_CONFIG).
+const POSE = {
+  '0': { leftUpperArm: [Math.PI * 0.05, 0, Math.PI * 0.4], rightUpperArm: [Math.PI * 0.05, 0, -Math.PI * 0.4],
+         leftLowerArm: [0, -Math.PI * 0.1, 0], rightLowerArm: [0, Math.PI * 0.1, 0] },
+  '1': { leftUpperArm: [Math.PI * 0.05, 0, -Math.PI * 0.4], rightUpperArm: [Math.PI * 0.05, 0, Math.PI * 0.4],
+         leftLowerArm: [0, -Math.PI * 0.1, 0], rightLowerArm: [0, Math.PI * 0.1, 0] },
+};
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
+const sun = new THREE.DirectionalLight(0xffffff, Math.PI * 0.9);
+sun.position.set(0.6, 1.5, 2);
+scene.add(sun, new THREE.AmbientLight(0xffffff, 0.7));
+const gaze = new THREE.Object3D(); // where her eyes look: the camera, plus saccades and "thinking" glances
+scene.add(gaze);
+
+let vrm = null;
+let mixer = null;
+let headY = 1.35;
+let expressionNames = new Set();
+
+function layout() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  // Head and shoulders down to the waist; a little further back on wide screens.
+  const distance = camera.aspect < 0.8 ? 1.5 : 1.15;
+  camera.position.set(0, headY - 0.22, distance);
+  camera.lookAt(0, headY - 0.27, 0);
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', layout);
+layout();
+
+function loader() {
+  const l = new GLTFLoader();
+  l.register((parser) => new VRMLoaderPlugin(parser));
+  l.register((parser) => new VRMAnimationLoaderPlugin(parser));
+  return l;
+}
+
+function loadClip(url) {
+  return loader().loadAsync(url).then((gltf) => {
+    const anim = gltf.userData.vrmAnimations?.[0];
+    return anim ? createVRMAnimationClip(anim, vrm) : null;
+  }).catch((e) => { bridge.log(`Couldn't load ${url}: ${e.message}`); return null; });
+}
+
+function setExpression(name, value) {
+  if (expressionNames.has(name)) vrm.expressionManager.setValue(name, value);
+}
+
+// === Idle and talking animations (Aikeya: random idle every 1-2 loops, crossfade to talking) ===
+let idleClips = [];
+let idleAction = null;
+let talkingAction = null;
+let lastIdle = -1;
+let idleTimer = null;
+let talking = false;
+
+function playNextIdle(fade) {
+  if (!idleClips.length) return;
+  let index = 0;
+  if (idleClips.length > 1) {
+    do { index = Math.floor(Math.random() * idleClips.length); } while (index === lastIdle);
+  }
+  lastIdle = index;
+  const clip = idleClips[index];
+  const next = mixer.clipAction(clip);
+  next.setLoop(THREE.LoopRepeat, Infinity);
+  if (idleAction && idleAction !== next) idleAction.fadeOut(fade);
+  next.reset().fadeIn(fade).play();
+  idleAction = next;
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(function cycle() {
+    if (talking) idleTimer = setTimeout(cycle, clip.duration * 1000);
+    else playNextIdle(1.2);
+  }, clip.duration * (1 + Math.random()) * 1000);
+}
+
+function setTalking(on) {
+  if (on === talking || !mixer) return;
+  talking = on;
+  if (on && talkingAction) {
+    idleAction?.fadeOut(0.3);
+    talkingAction.reset().fadeIn(0.3).play();
+  } else if (!on) {
+    talkingAction?.fadeOut(0.3);
+    idleAction?.reset().fadeIn(0.3).play();
+  }
+}
+
+// === Lip-sync (Aikeya's analyzer: frequency bands -> mouth shapes) ===
+// The app sends "volume,low,lowMid,mid,high" for the voice playing right now, each 0-1.
+const mouth = { aa: 0, ee: 0, ih: 0, oh: 0, ou: 0 };
+const ATTACK = 0.3, RELEASE = 0.15, VOLUME_THRESHOLD = 0.05;
+const lerp = (a, b, r) => a + (b - a) * r;
+
+function updateMouth(speaking) {
+  const raw = speaking ? bridge.bands() : '';
+  const [volume, low, lowMid, mid, high] = raw ? raw.split(',').map(Number) : [0, 0, 0, 0, 0];
+  if (volume < VOLUME_THRESHOLD) {
+    for (const k in mouth) mouth[k] = lerp(mouth[k], 0, RELEASE);
+    return;
+  }
+  const scale = Math.min(volume * 2, 1);
+  const target = {
+    aa: Math.min(low * 1.5 * scale, 0.8),
+    oh: Math.min(lowMid * 1.3 * scale, 0.7),
+    ee: Math.min(mid * 1.2 * scale, 0.6),
+    ih: Math.min(high * 1.0 * scale, 0.5),
+    ou: Math.min((low + lowMid) * 0.5 * scale, 0.6),
+  };
+  for (const k in mouth) mouth[k] = lerp(mouth[k], target[k], ATTACK);
+}
+
+// === Blinking (Aikeya: every 2-6 s, quick close, slow open) ===
+let blinkTimer = 0, nextBlink = 2 + Math.random() * 4, blinkProgress = -1;
+
+function blinkValue(dt) {
+  if (blinkProgress < 0) {
+    blinkTimer += dt;
+    if (blinkTimer >= nextBlink) blinkProgress = 0;
+    return 0;
+  }
+  blinkProgress += dt * 8;
+  if (blinkProgress >= 1) {
+    blinkProgress = -1;
+    blinkTimer = 0;
+    nextBlink = 2 + Math.random() * 4;
+    return 0;
+  }
+  return blinkProgress < 0.3 ? blinkProgress / 0.3 : 1 - (blinkProgress - 0.3) / 0.7;
+}
+
+// === Reacting to Ifa: head tilt, glances, sleepiness ===
+const mood = { tiltZ: 0, turnY: 0, nodX: 0, glanceX: 0, glanceY: 0, sleepy: 1 };
+let saccade = { x: 0, y: 0 }, nextSaccade = 1;
+const headOffset = new THREE.Quaternion();
+const euler = new THREE.Euler();
+
+function updateMood(phase, dt) {
+  let tiltZ = 0, turnY = 0, nodX = 0, glanceX = 0, glanceY = 0;
+  if (phase === 'LISTENING') { tiltZ = 0.1; nodX = 0.05; }
+  else if (phase === 'THINKING') { turnY = 0.15; nodX = -0.08; glanceX = 0.35; glanceY = 0.3; }
+  else if (ASLEEP.has(phase)) { nodX = 0.2; tiltZ = 0.06; }
+  const k = 1 - Math.exp(-4 * dt);
+  mood.tiltZ += (tiltZ - mood.tiltZ) * k;
+  mood.turnY += (turnY - mood.turnY) * k;
+  mood.nodX += (nodX - mood.nodX) * k;
+  mood.glanceX += (glanceX - mood.glanceX) * k;
+  mood.glanceY += (glanceY - mood.glanceY) * k;
+  mood.sleepy += ((ASLEEP.has(phase) ? 1 : 0) - mood.sleepy) * (1 - Math.exp(-2 * dt));
+
+  if ((nextSaccade -= dt) <= 0) {
+    saccade = { x: (Math.random() - 0.5) * 0.12, y: (Math.random() - 0.5) * 0.08 };
+    nextSaccade = 1 + Math.random() * 2;
+  }
+  gaze.position.set(camera.position.x + mood.glanceX + saccade.x, camera.position.y + mood.glanceY + saccade.y, camera.position.z);
+
+  // Added on top of whatever the animation set this frame.
+  const head = vrm.humanoid.getNormalizedBoneNode('head');
+  if (head) head.quaternion.multiply(headOffset.setFromEuler(euler.set(mood.nodX, mood.turnY, mood.tiltZ)));
+}
+
+// === Main loop ===
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  updateSubtitle();
+  if (vrm && mixer) {
+    const phase = bridge.phase();
+    const speaking = phase === 'SPEAKING';
+    setTalking(speaking);
+    mixer.update(dt);
+    updateMood(phase, dt);
+    updateMouth(speaking);
+    setExpression('blink', Math.max(blinkValue(dt), mood.sleepy * 0.75));
+    setExpression('relaxed', phase === 'IDLE' ? 0.25 : 0);
+    for (const k in mouth) setExpression(k, mouth[k]);
+    vrm.update(dt);
+  }
+  renderer.render(scene, camera);
+});
+
+// === Load the character ===
+loader().loadAsync(MODEL_URL).then(async (gltf) => {
+  vrm = gltf.userData.vrm;
+  if (!vrm) throw new Error('not a VRM model');
+  VRMUtils.removeUnnecessaryVertices(gltf.scene);
+  VRMUtils.combineSkeletons(gltf.scene);
+  VRMUtils.rotateVRM0(vrm);
+  vrm.scene.traverse((o) => { o.frustumCulled = false; });
+
+  const version = vrm.meta?.metaVersion === '1' ? '1' : '0';
+  for (const [bone, r] of Object.entries(POSE[version])) vrm.humanoid.getNormalizedBoneNode(bone)?.rotation.set(...r);
+
+  // Feet on the floor, centred; then frame the head.
+  const box = new THREE.Box3().setFromObject(vrm.scene);
+  vrm.scene.position.set(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
+  scene.add(vrm.scene);
+  vrm.scene.updateMatrixWorld(true);
+  headY = vrm.humanoid.getNormalizedBoneNode('head').getWorldPosition(new THREE.Vector3()).y;
+  layout();
+
+  expressionNames = new Set((vrm.expressionManager?.expressions || []).map((e) => e.expressionName));
+  if (vrm.lookAt) vrm.lookAt.target = gaze;
+  mixer = new THREE.AnimationMixer(vrm.scene);
+
+  const [talkingClip, ...idles] = await Promise.all([loadClip(TALKING_URL), ...IDLE_URLS.map(loadClip)]);
+  idleClips = idles.filter(Boolean);
+  if (talkingClip) {
+    talkingAction = mixer.clipAction(talkingClip);
+    talkingAction.setLoop(THREE.LoopRepeat, Infinity);
+  }
+  playNextIdle(0.5);
+  bridge.log(`ready (${idleClips.length} idle animations, talking ${talkingClip ? 'yes' : 'no'})`);
+}).catch((e) => bridge.log(`Couldn't load the character: ${e.message}`));
+</script>
+</body>
+</html>

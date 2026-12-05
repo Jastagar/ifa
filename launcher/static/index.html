@@ -114,6 +114,9 @@ nav.groups a:hover { color: var(--text); }
 .tabs button.active { border-color: var(--line); color: var(--text); font-weight: 600; }
 #transcripts-view { display: block; padding: 16px 20px 40px; max-width: 1100px; margin: 0 auto; }
 @media (max-width: 900px) { #transcripts-view { padding: 12px 16px 32px; } }
+#avatar-view { position: relative; height: calc(100vh - 64px); }
+#avatar-view iframe { width: 100%; height: 100%; border: 0; display: block; }
+#avatar-view .note { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; text-align: center; color: var(--muted, #888); }
 .tx-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .tx-tools select { width: auto; }
 .tx-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 8px; padding: 10px 0;
@@ -130,6 +133,7 @@ nav.groups a:hover { color: var(--text); }
   <nav class="tabs" aria-label="Views">
     <button id="tab-control" class="small active" type="button">Control</button>
     <button id="tab-transcripts" class="small" type="button">Transcripts</button>
+    <button id="tab-avatar" class="small" type="button">Avatar</button>
   </nav>
   <span id="status" class="pill"><i></i><b>…</b></span>
   <span class="spacer"></span>
@@ -230,6 +234,9 @@ nav.groups a:hover { color: var(--text); }
       <button id="tx-more" class="small" type="button" hidden>Load more</button>
     </div>
   </section>
+</div>
+<div id="avatar-view" hidden>
+  <p class="note" id="avatar-note">Loading…</p>
 </div>
 <script>
 const TOKEN = "__LAUNCHER_TOKEN__";
@@ -693,13 +700,44 @@ window.addEventListener("beforeunload", (ev) => {
 const tx = { items: [], status: "new", offset: 0, audio: null, urls: {} };
 
 function showView(name) {
-  const transcripts = name === "transcripts";
-  $("control-view").hidden = transcripts;
+  const transcripts = name === "transcripts", avatar = name === "avatar";
+  $("control-view").hidden = transcripts || avatar;
   $("transcripts-view").hidden = !transcripts;
-  $("tab-control").classList.toggle("active", !transcripts);
+  $("avatar-view").hidden = !avatar;
+  $("tab-control").classList.toggle("active", !transcripts && !avatar);
   $("tab-transcripts").classList.toggle("active", transcripts);
+  $("tab-avatar").classList.toggle("active", avatar);
   if (transcripts && !tx.loaded) loadTranscripts();
-  history.replaceState(null, "", transcripts ? "#transcripts" : "#");
+  if (avatar) openAvatar(); else closeAvatar();
+  history.replaceState(null, "", name === "control" ? "#" : "#" + name);
+}
+
+// The avatar is its own page (also usable full screen at /avatar/avatar.html?port=&key=). It only runs while
+// the tab is open, so it doesn't use the GPU in the background.
+async function openAvatar() {
+  const view = $("avatar-view"), note = $("avatar-note");
+  if (view.querySelector("iframe")) return;
+  note.hidden = false;
+  note.textContent = "Loading…";
+  try {
+    const info = await api("/api/avatar");
+    if (!info.ready) {
+      note.textContent = "Downloading the character (about 20 MB)…";
+      setTimeout(() => { if (!view.hidden) { closeAvatar(); openAvatar(); } }, 3000);
+      return;
+    }
+    const frame = document.createElement("iframe");
+    frame.title = "Ifa's avatar";
+    frame.src = `/avatar/avatar.html?port=${info.port}&key=${encodeURIComponent(info.key)}`;
+    view.appendChild(frame);
+    note.hidden = true;
+  } catch (e) {
+    note.textContent = `Couldn't open the avatar: ${e.message}`;
+  }
+}
+
+function closeAvatar() {
+  $("avatar-view").querySelector("iframe")?.remove();
 }
 
 async function playClip(id, button) {
@@ -780,6 +818,7 @@ async function loadTranscripts(more = false) {
 
 $("tab-control").addEventListener("click", () => showView("control"));
 $("tab-transcripts").addEventListener("click", () => showView("transcripts"));
+$("tab-avatar").addEventListener("click", () => showView("avatar"));
 $("tx-filter").addEventListener("change", () => loadTranscripts());
 $("tx-refresh").addEventListener("click", () => loadTranscripts());
 $("tx-more").addEventListener("click", () => loadTranscripts(true));
@@ -794,6 +833,7 @@ $("tx-export").addEventListener("click", async () => {
   button.disabled = false;
 });
 if (location.hash === "#transcripts") showView("transcripts");
+if (location.hash === "#avatar") showView("avatar");
 // endregion
 
 loadSettings().then(() => Promise.all([loadChecks(), loadSetup(), loadApps(), loadPrompts(), loadMemories()])).catch((e) => banner("Couldn't load settings: " + e.message, "error"));
