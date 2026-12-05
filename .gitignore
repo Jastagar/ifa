@@ -38,3 +38,6 @@ google_credentials.json
 
 # The avatar character, downloaded from Aikeya on first use (its licence forbids redistribution)
 /launcher/static/avatar/aikeya/
+
+# Test runs on a Mac turn the Windows dump path (c:\temp\...) into a folder here
+/c:*
