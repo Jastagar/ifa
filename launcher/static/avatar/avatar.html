@@ -33,6 +33,11 @@
 </script>
 </head>
 <body>
+<script>
+  // Before the module loads, so even an import failure is reported.
+  window.addEventListener('error', (e) => window.IfaBridge?.log(`error: ${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})`));
+  window.addEventListener('unhandledrejection', (e) => window.IfaBridge?.log(`error: ${e.reason?.message || e.reason}`));
+</script>
 <div id="subtitle"></div>
 <div id="view-tools">
   <button id="lock" type="button" aria-pressed="false" title="Stop touches from moving the camera">Lock</button>
@@ -91,6 +96,7 @@ const POSE = {
          leftLowerArm: [0, -Math.PI * 0.1, 0], rightLowerArm: [0, Math.PI * 0.1, 0] },
 };
 
+bridge.log('page loaded, starting 3D');
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
