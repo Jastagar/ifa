@@ -11,7 +11,7 @@ from pathlib import Path
 from ifa.services.pairing import lan_address
 from launcher.server import Launcher, serve
 from launcher.settings_schema import BY_KEY
-from launcher import env_file
+from launcher import avatar_assets, env_file
 from launcher.system_info import check_ollama, venv_python
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -92,6 +92,8 @@ def main() -> None:
         share_ollama(ip)
     if not args.no_launch:
         threading.Thread(target=auto_launch, args=(launcher,), daemon=True).start()
+    if not avatar_assets.ready():
+        threading.Thread(target=avatar_assets.fetch, daemon=True).start()
     if not args.no_browser:
         threading.Timer(0.5, webbrowser.open, args=(url,)).start()
     try:

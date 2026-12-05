@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 from ifa.services import custom_apps, memory_store, prompts
 from ifa.skills.enums import App
-from launcher import env_file
+from launcher import avatar_assets, env_file
 from launcher.agent_process import AgentProcess, LogBuffer
 from launcher.setup_steps import SetupRunner, display, plan
 from launcher.settings_schema import BY_KEY, GROUPS, SETTINGS, normalize
@@ -26,6 +26,9 @@ from ifa.services.pairing import lan_address, load_pairing_code
 STATIC = Path(__file__).parent / "static"
 CUSTOM_KEY = re.compile(r"^[A-Z_][A-Z0-9_]{0,63}$")
 MAX_BODY = 64_000
+AVATAR_PORT = 8791
+AVATAR_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                ".vrm": "application/octet-stream", ".vrma": "application/octet-stream", "": "text/plain; charset=utf-8"}
 
 
 class Launcher:
@@ -40,6 +43,8 @@ class Launcher:
         self.agent = agent or AgentProcess([str(python), "-u", "-m", "ifa.main"], cwd=str(repo_root), log=self.log)
         self.setup = SetupRunner(repo_root, AgentProcess([], cwd=str(repo_root), log=self.log, name="setup"), self._plan)
         self._env_lock = threading.Lock()
+        # Ifa streams her state to the avatar page with this key; a new one each time the launcher starts.
+        self.avatar_key = secrets.token_urlsafe(16)
 
     def _plan(self):
         return plan(self.repo_root, env_file.read_env(self.env_path), BY_KEY["MAIN_OLLAMA_URL"].default)
@@ -222,8 +227,15 @@ class Launcher:
         if self.setup.status()["running"]:
             raise RuntimeError("wait for setup to finish before launching")
         managed = set(BY_KEY) | set(env_file.read_env(self.env_path))
-        self.agent.start(clear_env=managed)
+        self.agent.start(clear_env=managed, extra_env={"IFA_AVATAR_KEY": self.avatar_key,
+                                                         "IFA_AVATAR_PORT": str(AVATAR_PORT)})
         return self.agent.status()
+
+    def avatar(self) -> dict:
+        ready = avatar_assets.ready()
+        if not ready:
+            threading.Thread(target=avatar_assets.fetch, args=(self.log.append,), daemon=True).start()
+        return {"ready": ready, "port": AVATAR_PORT, "key": self.avatar_key}
 
 
 RETRY_CHARS = 150_000
@@ -249,13 +261,14 @@ def make_handler(launcher: Launcher, token: str, port: int, lan_key: str | None 
         def log_message(self, format: str, *args) -> None:
             pass
 
-        def _send(self, status: HTTPStatus, body: bytes, content_type: str, cookie: str = "") -> None:
+        def _send(self, status: HTTPStatus, body: bytes, content_type: str, cookie: str = "",
+                  cache: str = "no-store") -> None:
             self.send_response(status)
             if cookie:
                 self.send_header("Set-Cookie", cookie)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", cache)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.end_headers()
@@ -337,6 +350,10 @@ def make_handler(launcher: Launcher, token: str, port: int, lan_key: str | None 
                     self._send(HTTPStatus.OK, path.read_bytes(), "audio/wav")
                 except (ValueError, OSError) as exc:
                     self._json(HTTPStatus.NOT_FOUND, {"error": f"no audio: {exc}"})
+            elif url.path == "/api/avatar":
+                self._json(HTTPStatus.OK, launcher.avatar())
+            elif url.path.startswith("/avatar/"):
+                self._avatar_file(url.path[len("/avatar/"):])
             elif url.path == "/api/logs/report":
                 self._send(HTTPStatus.OK, launcher.log_report().encode("utf-8"), "text/plain; charset=utf-8")
             elif url.path == "/api/logs":
@@ -345,6 +362,16 @@ def make_handler(launcher: Launcher, token: str, port: int, lan_key: str | None 
                 self._json(HTTPStatus.OK, {"lines": lines, "last": last, **launcher.status()})
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+        def _avatar_file(self, rel: str) -> None:
+            root = (STATIC / "avatar").resolve()
+            path = (root / rel).resolve()
+            if not path.is_relative_to(root) or not path.is_file():
+                self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+                return
+            # The character is 18 MB: let the browser keep it for a day.
+            cache = "max-age=86400" if path.suffix in (".vrm", ".vrma", ".js") else "no-store"
+            self._send(HTTPStatus.OK, path.read_bytes(), AVATAR_TYPES.get(path.suffix, AVATAR_TYPES[""]), cache=cache)
 
         def do_POST(self) -> None:
             if not self._guard():

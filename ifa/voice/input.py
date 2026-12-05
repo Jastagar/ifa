@@ -7,6 +7,7 @@ import time
 from typing import Callable, Optional
 
 from ifa.services import transcripts
+from ifa.services.presence import IDLE, LISTENING, PRESENCE
 from ifa.services.tts_service import TTSService
 from ifa.utils import latency
 
@@ -210,6 +211,7 @@ class VoiceInput(_InputMode):
                     if not self._wait_for_tts_silence():
                         return
                     print(f"[voice] notification ({announcement}) — listening without wake word...")
+                    PRESENCE.set_phase(LISTENING)
                     if announcement == "urgent" and self._announce_urgent:
                         self._announce_urgent()
                     capture_kwargs = {
@@ -217,6 +219,7 @@ class VoiceInput(_InputMode):
                     }
                 elif not in_followup:
                     print("[voice] waiting for wake word...")
+                    PRESENCE.set_phase(IDLE)
                     score = self._listener.wait_for_wake(
                         read_chunk=self._read_wake_chunk,
                         interrupt=lambda: self._notification_waiting() or self._paused(),
@@ -226,10 +229,12 @@ class VoiceInput(_InputMode):
                     if score is None:
                         continue
                     print("[voice] wake detected — capturing...")
+                    PRESENCE.set_phase(LISTENING)
                     capture_kwargs = {}
                     woke = True
                 else:
                     play_cue = False
+                    PRESENCE.set_phase(LISTENING)
                     print(
                         f"[voice] follow-up ({self._followup_window_sec:g}s) "
                         "— listening without wake word..."
