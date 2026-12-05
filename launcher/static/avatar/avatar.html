@@ -313,6 +313,8 @@ function updateMood(phase, dt) {
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
+  // Inside the app the page can start at 0x0 before its tab has a size; catch up as soon as it has one.
+  if (renderer.domElement.clientWidth !== window.innerWidth || renderer.domElement.clientHeight !== window.innerHeight) layout();
   controls.update();
   updateSubtitle();
   if (vrm && mixer) {
@@ -361,7 +363,9 @@ loader().loadAsync(MODEL_URL).then(async (gltf) => {
     talkingAction.setLoop(THREE.LoopRepeat, Infinity);
   }
   playNextIdle(0.5);
-  bridge.log(`ready (${idleClips.length} idle animations, talking ${talkingClip ? 'yes' : 'no'})`);
+  bridge.log(`ready (${idleClips.length} idle animations, talking ${talkingClip ? 'yes' : 'no'}); ` +
+    `screen ${window.innerWidth}x${window.innerHeight} at ${window.devicePixelRatio}x, head at ${headY.toFixed(2)} m, ` +
+    `camera ${camera.position.toArray().map((v) => v.toFixed(2)).join(',')}, WebGL ${renderer.capabilities.isWebGL2 ? 2 : 1}`);
 }).catch((e) => bridge.log(`Couldn't load the character: ${e.message}`));
 </script>
 </body>
