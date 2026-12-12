@@ -267,7 +267,7 @@ nav.groups a:hover { color: var(--text); }
       <span id="anim-status" class="anim-muted"></span>
     </div>
     <p id="anim-files" class="anim-muted"></p>
-    <p class="anim-muted">Put <code>.vrma</code> files in <code>launcher/static/avatar/aikeya/animations/</code>, then press Refresh files.
+    <p class="anim-muted">Put <code>.vrma</code> or <code>.bvh</code> files in <code>launcher/static/avatar/aikeya/animations/</code>, then press Refresh files.
       Each state or mood below picks one of its animations at random. The phone app uses its own copy: after saving, copy
       <code>aikeya/animation-map.json</code> into the app's <code>assets/avatar/aikeya/</code> and rebuild.</p>
     <div id="anim-slots"></div>
@@ -878,7 +878,7 @@ function renderAnimations() {
   const skipped = anim.files.filter((f) => !f.playable);
   const kinds = [...new Set(skipped.map((f) => f.name.slice(f.name.lastIndexOf("."))))].join(", ");
   $("anim-files").textContent = `${playable.length} animation file${playable.length === 1 ? "" : "s"} found` +
-    (skipped.length ? `; ${skipped.length} more (${kinds}) can't be played yet: convert ${skipped.length === 1 ? "it" : "them"} to .vrma.` : ".");
+    (skipped.length ? `; ${skipped.length} more (${kinds}) can't be played yet: convert ${skipped.length === 1 ? "it" : "them"} to .vrma or .bvh.` : ".");
   const box = $("anim-slots");
   box.replaceChildren();
   for (const group of ["state", "mood"]) {

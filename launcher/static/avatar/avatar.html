@@ -48,6 +48,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { BVHLoader } from 'three/addons/loaders/BVHLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { VRMAnimationLoaderPlugin, createVRMAnimationClip } from '@pixiv/three-vrm-animation';
 
@@ -262,6 +263,110 @@ function setExpression(name, value) {
   if (expressionNames.has(name)) vrm.expressionManager.setValue(name, value);
 }
 
+// === BVH motion capture, retargeted onto her bones ===
+// A BVH names its own joints. Match them to VRM's humanoid bones by name (ignoring case, punctuation and the
+// usual prefixes); the joints that match drive her, the rest are skipped and reported.
+const BVH_BONES = {
+  hips: 'hips', pelvis: 'hips', spine: 'spine', spine1: 'chest', chest: 'chest', spine2: 'upperChest', upperchest: 'upperChest',
+  spine3: 'upperChest', neck: 'neck', neck1: 'neck', head: 'head',
+  leftshoulder: 'leftShoulder', leftcollar: 'leftShoulder', leftclavicle: 'leftShoulder', lcollar: 'leftShoulder', lclavicle: 'leftShoulder',
+  leftarm: 'leftUpperArm', leftupperarm: 'leftUpperArm', lupperarm: 'leftUpperArm',
+  leftforearm: 'leftLowerArm', leftlowerarm: 'leftLowerArm', llowerarm: 'leftLowerArm', lforearm: 'leftLowerArm',
+  lefthand: 'leftHand', lhand: 'leftHand', leftwrist: 'leftHand',
+  rightshoulder: 'rightShoulder', rightcollar: 'rightShoulder', rightclavicle: 'rightShoulder', rcollar: 'rightShoulder', rclavicle: 'rightShoulder',
+  rightarm: 'rightUpperArm', rightupperarm: 'rightUpperArm', rupperarm: 'rightUpperArm',
+  rightforearm: 'rightLowerArm', rightlowerarm: 'rightLowerArm', rlowerarm: 'rightLowerArm', rforearm: 'rightLowerArm',
+  righthand: 'rightHand', rhand: 'rightHand', rightwrist: 'rightHand',
+  leftupleg: 'leftUpperLeg', leftupperleg: 'leftUpperLeg', leftthigh: 'leftUpperLeg', lthigh: 'leftUpperLeg', lefthip: 'leftUpperLeg',
+  leftleg: 'leftLowerLeg', leftlowerleg: 'leftLowerLeg', leftshin: 'leftLowerLeg', lshin: 'leftLowerLeg', leftcalf: 'leftLowerLeg', lcalf: 'leftLowerLeg',
+  leftfoot: 'leftFoot', lfoot: 'leftFoot', leftankle: 'leftFoot',
+  lefttoebase: 'leftToes', lefttoes: 'leftToes', lefttoe: 'leftToes', ltoe: 'leftToes',
+  rightupleg: 'rightUpperLeg', rightupperleg: 'rightUpperLeg', rightthigh: 'rightUpperLeg', rthigh: 'rightUpperLeg', righthip: 'rightUpperLeg',
+  rightleg: 'rightLowerLeg', rightlowerleg: 'rightLowerLeg', rightshin: 'rightLowerLeg', rshin: 'rightLowerLeg', rightcalf: 'rightLowerLeg', rcalf: 'rightLowerLeg',
+  rightfoot: 'rightFoot', rfoot: 'rightFoot', rightankle: 'rightFoot',
+  righttoebase: 'rightToes', righttoes: 'rightToes', righttoe: 'rightToes', rtoe: 'rightToes',
+};
+const BVH_FINGERS = { thumb: ['Thumb', ['Metacarpal', 'Proximal', 'Distal']], index: ['Index', ['Proximal', 'Intermediate', 'Distal']],
+  middle: ['Middle', ['Proximal', 'Intermediate', 'Distal']], ring: ['Ring', ['Proximal', 'Intermediate', 'Distal']],
+  pinky: ['Little', ['Proximal', 'Intermediate', 'Distal']], little: ['Little', ['Proximal', 'Intermediate', 'Distal']] };
+
+function vrmBoneForBvhJoint(joint) {
+  // "mixamorig:LeftUpLeg", "Bip01 L Thigh", "leftUpperArm" -> lowercase letters and digits only, minus common prefixes
+  const name = joint.toLowerCase().replace(/^.*[:|]/, '').replace(/^(mixamorig|bip001|bip01|bip|cc_base_)/, '').replace(/[^a-z0-9]/g, '');
+  if (BVH_BONES[name]) return BVH_BONES[name];
+  const finger = /^(left|right|l|r)(?:hand)?(thumb|index|middle|ring|pinky|little)([123])$/.exec(name);
+  if (!finger) return null;
+  const [label, parts] = BVH_FINGERS[finger[2]];
+  return `${finger[1][0] === 'l' ? 'left' : 'right'}${label}${parts[Number(finger[3]) - 1]}`;
+}
+
+const bvhQuat = new THREE.Quaternion();
+const bvhRestInverse = new THREE.Quaternion();
+const bvhParentRest = new THREE.Quaternion();
+
+// Turns a parsed BVH ({ skeleton, clip }) into a clip for her normalized bones. Rotations are carried over relative to
+// the BVH's rest pose, so the clip fits when her rest pose matches the capture's (T-pose or whatever it was made in).
+function retargetBvh(result, name) {
+  const root = result.skeleton.bones[0];
+  root.updateWorldMatrix(true, true);
+  const mapped = new Map(); // BVH joint -> VRM bone
+  const taken = new Set();
+  for (const bone of result.skeleton.bones) {
+    const target = vrmBoneForBvhJoint(bone.name);
+    if (target && !taken.has(target) && vrm.humanoid.getNormalizedBoneNode(target)) { mapped.set(bone.name, target); taken.add(target); }
+  }
+  const hipsJoint = [...mapped].find(([, target]) => target === 'hips')?.[0];
+  if (!hipsJoint) {
+    bridge.log(`${name}: no hips joint found (joints: ${result.skeleton.bones.map((b) => b.name).slice(0, 8).join(', ')}...)`);
+    return null;
+  }
+  // The hips travel with the motion; scale that to her height. A BVH can be in centimetres or metres, so use the ratio
+  // of the hips' height in the first frame to hers.
+  const hipsTrack = result.clip.tracks.find((t) => t.name === `${hipsJoint}.position`);
+  const motionHeight = hipsTrack ? hipsTrack.values[1] : result.skeleton.getBoneByName(hipsJoint).position.y;
+  const herHeight = hipsRest ? hipsRest.y : 1;
+  const positionScale = motionHeight > 0 ? herHeight / motionHeight : 1;
+
+  const tracks = [];
+  const flipX = vrm.meta?.metaVersion === '0'; // VRM 0.x faces the other way until rotateVRM0; its bones need x and z mirrored
+  for (const track of result.clip.tracks) {
+    const dot = track.name.lastIndexOf('.');
+    const joint = track.name.slice(0, dot), property = track.name.slice(dot + 1);
+    const target = mapped.get(joint);
+    if (!target) continue;
+    const node = vrm.humanoid.getNormalizedBoneNode(target);
+    const values = Float32Array.from(track.values);
+    if (property === 'quaternion') {
+      const bone = result.skeleton.getBoneByName(joint);
+      bone.getWorldQuaternion(bvhRestInverse).invert();
+      if (bone.parent) bone.parent.getWorldQuaternion(bvhParentRest); else bvhParentRest.identity();
+      for (let i = 0; i < values.length; i += 4) {
+        bvhQuat.fromArray(values, i).premultiply(bvhParentRest).multiply(bvhRestInverse);
+        if (flipX) { bvhQuat.x = -bvhQuat.x; bvhQuat.z = -bvhQuat.z; }
+        bvhQuat.toArray(values, i);
+      }
+      tracks.push(new THREE.QuaternionKeyframeTrack(`${node.name}.quaternion`, track.times, values));
+    } else if (property === 'position' && target === 'hips') {
+      for (let i = 0; i < values.length; i += 3) {
+        if (flipX) { values[i] = -values[i]; values[i + 2] = -values[i + 2]; }
+        values[i] *= positionScale; values[i + 1] *= positionScale; values[i + 2] *= positionScale;
+      }
+      tracks.push(new THREE.VectorKeyframeTrack(`${node.name}.position`, track.times, values));
+    }
+  }
+  const skipped = result.skeleton.bones.filter((b) => !mapped.has(b.name) && b.name !== 'ENDSITE').map((b) => b.name);
+  bridge.log(`${name}: matched ${mapped.size} of ${mapped.size + skipped.length} joints` + (skipped.length ? `; not matched: ${skipped.slice(0, 10).join(', ')}` : ''));
+  return new THREE.AnimationClip(name, result.clip.duration, tracks);
+}
+
+function loadBvhClip(url, name) {
+  return fetch(url).then((response) => {
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.text();
+  }).then((text) => retargetBvh(new BVHLoader().parse(text), name))
+    .catch((e) => { bridge.log(`Couldn't load ${name}: ${e.message}`); return null; });
+}
+
 // === Animation slots: which clips play when ===
 // A slot is a state of Ifa's (idle, listening, thinking, talking) or, while she speaks, a mood. Each holds clips to
 // pick from at random and an optional face expression. Slots with no clips fall back: a mood to talking, and
@@ -295,10 +400,12 @@ async function fetchMap() {
 
 function loadMappedClip(file) {
   if (!clipCache.has(file)) {
-    const playable = /\.vrma$/i.test(file) && !/[\\/]/.test(file);
-    if (!playable) bridge.log(`${file}: only .vrma files can be played (convert .bvh/.fbx first)`);
-    clipCache.set(file, (playable ? loadClip(ANIM_DIR + encodeURIComponent(file)) : Promise.resolve(null))
-      .then((clip) => { clipStatus[file] = Boolean(clip); return clip; }));
+    const bareName = !/[\\/]/.test(file);
+    let loading = Promise.resolve(null);
+    if (bareName && /\.vrma$/i.test(file)) loading = loadClip(ANIM_DIR + encodeURIComponent(file));
+    else if (bareName && /\.bvh$/i.test(file)) loading = loadBvhClip(ANIM_DIR + encodeURIComponent(file), file);
+    else bridge.log(`${file}: only .vrma and .bvh files can be played (convert .fbx first)`);
+    clipCache.set(file, loading.then((clip) => { clipStatus[file] = Boolean(clip); return clip; }));
   }
   return clipCache.get(file);
 }

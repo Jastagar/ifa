@@ -16,8 +16,8 @@ from pathlib import Path
 
 from launcher import avatar_assets
 
-PLAYABLE = {".vrma"}          # what the page can play today
-LISTED = PLAYABLE | {".bvh", ".fbx"}  # shown, so people know why a file isn't offered
+PLAYABLE = {".vrma", ".bvh"}  # what the page can play today (.bvh is retargeted on load)
+LISTED = PLAYABLE | {".fbx"}  # shown, so people know why a file isn't offered
 MAX_CLIPS_PER_SLOT = 20
 EXPRESSION = re.compile(r"^[A-Za-z0-9_]{0,32}$")
 
