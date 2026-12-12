@@ -292,7 +292,7 @@ nav.groups a:hover { color: var(--text); }
       <p class="hint">Which model she wears. Changing it reloads the preview.</p>
       <div class="anim-row"><select id="wd-model" aria-label="Outfit"></select></div></div>
     <div class="card anim-slot"><h3>Parts</h3>
-      <p class="hint">Untick a part to hide it. Only models that keep clothes as separate parts (a jacket, shoes, glasses) have something to hide; clothes drawn into the body can't be hidden here.</p>
+      <p class="hint">Untick a piece of clothing to hide it. Only parts named …_CLOTH are listed, and only models that keep clothes as separate parts have any; clothes drawn into the body can't be hidden here.</p>
       <div id="wd-parts"></div></div>
   </div>
 </div>
@@ -1015,8 +1015,11 @@ function renderWardrobe() {
   const box = $("wd-parts");
   box.replaceChildren();
   const hidden = new Set(wd.hidden[wd.shown] || []);
-  if (!wd.parts.length) box.append(el("span", { class: "anim-muted" }, "Loading the model…"));
-  for (const part of wd.parts.slice().sort((a, b) => a.name.localeCompare(b.name))) {
+  // Only clothing: VRoid names those materials ..._CLOTH. Skin, face, eyes and hair stay out of the list.
+  const clothes = wd.parts.filter((part) => part.name.toUpperCase().includes("_CLOTH"));
+  if (!wd.shown) box.append(el("span", { class: "anim-muted" }, "Loading the model…"));
+  else if (!clothes.length) box.append(el("span", { class: "anim-muted" }, "This model has no separate clothing parts (none named …_CLOTH)."));
+  for (const part of clothes.sort((a, b) => a.name.localeCompare(b.name))) {
     const checkbox = el("input", { type: "checkbox" });
     checkbox.checked = !hidden.has(part.name);
     checkbox.addEventListener("change", () => {
