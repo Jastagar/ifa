@@ -86,7 +86,7 @@ function updateSubtitle() {
   subtitleBox.style.display = text ? 'block' : 'none';
 }
 const ASSETS = './aikeya/';
-const MODEL_URL = ASSETS + 'models/utsuwa.vrm';
+const DEFAULT_MODEL = 'utsuwa.vrm';
 const ANIM_DIR = ASSETS + 'animations/';
 // What plays when. The launcher's Animations tab writes aikeya/animation-map.json; without it she behaves as before.
 // Keep in step with DEFAULTS in launcher/avatar_map.py.
@@ -500,6 +500,8 @@ function announce() {
     type: 'ifa-avatar',
     expressions: [...expressionNames].filter((n) => !RESERVED.has(n)),
     failed: Object.keys(clipStatus).filter((file) => !clipStatus[file]),
+    model: modelFile,
+    parts: [...parts].map(([name, meshes]) => ({ name, visible: meshes.some((mesh) => mesh.visible) })),
   }, location.origin);
 }
 
@@ -531,6 +533,7 @@ window.addEventListener('message', (event) => {
   else if (message.type === 'ifa-preview' && typeof message.file === 'string') previewFile(message.file);
   else if (message.type === 'ifa-preview-stop') stopPreview();
   else if (message.type === 'ifa-reload-map') reloadMap();
+  else if (message.type === 'ifa-part' && typeof message.name === 'string') setPartVisible(message.name, Boolean(message.visible));
 });
 
 // === Lip-sync (Aikeya's analyzer: frequency bands -> mouth shapes) ===
@@ -716,8 +719,57 @@ renderer.setAnimationLoop(() => {
   if (mirrorContext) mirrorContext.drawImage(renderer.domElement, 0, 0);
 });
 
+// === Wardrobe: which model file she wears, and which of its parts are hidden ===
+// An outfit is a .vrm in aikeya/models/; the launcher's Wardrobe tab writes aikeya/wardrobe.json. Without it: the default
+// model, everything shown. A model that keeps clothes as separate parts lets those be hidden one by one.
+let wardrobe = { model: '', hidden: {} };
+let modelFile = DEFAULT_MODEL;
+const parts = new Map(); // part name -> the meshes that draw it
+
+async function fetchWardrobe() {
+  try {
+    const response = await fetch(`${ASSETS}wardrobe.json?${Date.now()}`, { cache: 'no-store' });
+    return response.ok ? { model: '', hidden: {}, ...(await response.json()) } : wardrobe;
+  } catch (e) {
+    return wardrobe;
+  }
+}
+
+function pickModelFile() {
+  const asked = new URLSearchParams(location.search).get('model') || wardrobe.model || '';
+  return /^[^\\/]+\.vrm$/i.test(asked) ? asked : DEFAULT_MODEL;
+}
+
+// "N00_007_01_Tops_01_CLOTH (Instance) (Outline)" -> "Tops_01_CLOTH", "N00_000_Hair_00_HAIR" -> "Hair_00_HAIR"
+function partName(materialName) {
+  return materialName.replace(/ \(Outline\)$/, '').replace(/ \(Instance\)$/, '').replace(/^N\d+_\d+_(?:\d+_)?/, '');
+}
+
+function collectParts() {
+  parts.clear();
+  vrm.scene.traverse((object) => {
+    if (!object.isMesh) return;
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    const name = [...new Set(materials.map((m) => partName(m.name || '')).filter(Boolean))].join(' + ') || object.name;
+    if (!parts.has(name)) parts.set(name, []);
+    parts.get(name).push(object);
+  });
+}
+
+function setPartVisible(name, visible) {
+  for (const mesh of parts.get(name) || []) mesh.visible = visible;
+}
+
 // === Load the character ===
-loader().loadAsync(MODEL_URL).then(async (gltf) => {
+wardrobe = await fetchWardrobe();
+modelFile = pickModelFile();
+const loadModel = (file) => loader().loadAsync(ASSETS + 'models/' + encodeURIComponent(file));
+loadModel(modelFile).catch((e) => {
+  if (modelFile === DEFAULT_MODEL) throw e;
+  bridge.log(`Couldn't load ${modelFile} (${e.message}); wearing ${DEFAULT_MODEL}`);
+  modelFile = DEFAULT_MODEL;
+  return loadModel(modelFile);
+}).then(async (gltf) => {
   vrm = gltf.userData.vrm;
   if (!vrm) throw new Error('not a VRM model');
   VRMUtils.removeUnnecessaryVertices(gltf.scene);
@@ -733,6 +785,8 @@ loader().loadAsync(MODEL_URL).then(async (gltf) => {
   const box = new THREE.Box3().setFromObject(vrm.scene);
   vrm.scene.position.set(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
   scene.add(vrm.scene);
+  collectParts();
+  for (const name of wardrobe.hidden?.[modelFile] || []) setPartVisible(name, false);
   vrm.scene.updateMatrixWorld(true);
   headY = vrm.humanoid.getNormalizedBoneNode('head').getWorldPosition(new THREE.Vector3()).y;
   restoreView();

@@ -117,11 +117,11 @@ nav.groups a:hover { color: var(--text); }
 #avatar-view { position: relative; height: calc(100vh - 64px); }
 #avatar-view iframe { width: 100%; height: 100%; border: 0; display: block; }
 #avatar-view .note { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; text-align: center; color: var(--muted, #888); }
-#animations-view { display: grid; grid-template-columns: minmax(260px, 38%) minmax(0, 1fr); gap: 16px; height: calc(100vh - 64px); padding: 12px 16px; }
-#anim-preview { position: relative; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--input); }
-#anim-preview iframe { width: 100%; height: 100%; border: 0; display: block; }
-#anim-preview .note { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; text-align: center; color: var(--muted); }
-#anim-panel { overflow-y: auto; padding-right: 4px; min-width: 0; }
+#animations-view, #wardrobe-view { display: grid; grid-template-columns: minmax(260px, 38%) minmax(0, 1fr); gap: 16px; height: calc(100vh - 64px); padding: 12px 16px; }
+#anim-preview, #wd-preview { position: relative; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--input); }
+#anim-preview iframe, #wd-preview iframe { width: 100%; height: 100%; border: 0; display: block; }
+#anim-preview .note, #wd-preview .note { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; text-align: center; color: var(--muted); }
+#anim-panel, #wd-panel { overflow-y: auto; padding-right: 4px; min-width: 0; }
 .anim-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
 .anim-muted { color: var(--muted); font-size: 12px; margin: 4px 0; }
 .anim-group { margin: 16px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
@@ -134,7 +134,8 @@ nav.groups a:hover { color: var(--text); }
 .anim-chip button { border: 0; background: transparent; padding: 0 6px; }
 .anim-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .anim-row select { width: auto; max-width: 100%; }
-@media (max-width: 900px) { #animations-view { grid-template-columns: 1fr; height: auto; } #anim-preview { height: 60vh; } }
+@media (max-width: 900px) { #animations-view, #wardrobe-view { grid-template-columns: 1fr; height: auto; } #anim-preview, #wd-preview { height: 60vh; } }
+.wd-part { display: flex; gap: 8px; align-items: center; padding: 3px 0; font-size: 13px; }
 .tx-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .tx-tools select { width: auto; }
 .tx-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 8px; padding: 10px 0;
@@ -153,6 +154,7 @@ nav.groups a:hover { color: var(--text); }
     <button id="tab-transcripts" class="small" type="button">Transcripts</button>
     <button id="tab-avatar" class="small" type="button">Avatar</button>
     <button id="tab-animations" class="small" type="button">Animations</button>
+    <button id="tab-wardrobe" class="small" type="button">Wardrobe</button>
   </nav>
   <span id="status" class="pill"><i></i><b>…</b></span>
   <span class="spacer"></span>
@@ -271,6 +273,27 @@ nav.groups a:hover { color: var(--text); }
       Each state or mood below picks one of its animations at random. The phone app uses its own copy: after saving, copy
       <code>aikeya/animation-map.json</code> into the app's <code>assets/avatar/aikeya/</code> and rebuild.</p>
     <div id="anim-slots"></div>
+  </div>
+</div>
+<div id="wardrobe-view" hidden>
+  <div id="wd-preview"><p class="note" id="wd-note">Loading…</p></div>
+  <div id="wd-panel">
+    <div class="anim-tools">
+      <button id="wd-save" class="primary" type="button" disabled>Save</button>
+      <button id="wd-refresh" class="small" type="button">Refresh files</button>
+      <span id="wd-status" class="anim-muted"></span>
+    </div>
+    <p id="wd-files" class="anim-muted"></p>
+    <p class="anim-muted">An outfit is a <code>.vrm</code> file in <code>launcher/static/avatar/aikeya/models/</code>. Export one per outfit
+      (from VRoid Studio, for example), keeping the same character, so every animation still fits. The phone app uses its own copy:
+      after saving, copy the <code>.vrm</code> files into the app's <code>assets/avatar/aikeya/models/</code> and
+      <code>aikeya/wardrobe.json</code> into <code>assets/avatar/aikeya/</code>, then rebuild.</p>
+    <div class="card anim-slot"><h3>Outfit</h3>
+      <p class="hint">Which model she wears. Changing it reloads the preview.</p>
+      <div class="anim-row"><select id="wd-model" aria-label="Outfit"></select></div></div>
+    <div class="card anim-slot"><h3>Parts</h3>
+      <p class="hint">Untick a part to hide it. Only models that keep clothes as separate parts (a jacket, shoes, glasses) have something to hide; clothes drawn into the body can't be hidden here.</p>
+      <div id="wd-parts"></div></div>
   </div>
 </div>
 <script>
@@ -735,18 +758,21 @@ window.addEventListener("beforeunload", (ev) => {
 const tx = { items: [], status: "new", offset: 0, audio: null, urls: {} };
 
 function showView(name) {
-  const transcripts = name === "transcripts", avatar = name === "avatar", animations = name === "animations";
-  $("control-view").hidden = transcripts || avatar || animations;
+  const transcripts = name === "transcripts", avatar = name === "avatar", animations = name === "animations", wardrobe = name === "wardrobe";
+  $("control-view").hidden = transcripts || avatar || animations || wardrobe;
+  $("wardrobe-view").hidden = !wardrobe;
+  $("tab-wardrobe").classList.toggle("active", wardrobe);
   $("transcripts-view").hidden = !transcripts;
   $("avatar-view").hidden = !avatar;
   $("animations-view").hidden = !animations;
-  $("tab-control").classList.toggle("active", !transcripts && !avatar && !animations);
+  $("tab-control").classList.toggle("active", !transcripts && !avatar && !animations && !wardrobe);
   $("tab-transcripts").classList.toggle("active", transcripts);
   $("tab-avatar").classList.toggle("active", avatar);
   $("tab-animations").classList.toggle("active", animations);
   if (transcripts && !tx.loaded) loadTranscripts();
   if (avatar) openAvatar(); else closeAvatar();
   if (animations) openAnimations(); else closeAnimations();
+  if (wardrobe) openWardrobe(); else closeWardrobe();
   history.replaceState(null, "", name === "control" ? "#" : "#" + name);
 }
 
@@ -906,6 +932,123 @@ async function saveAnimations() {
 }
 // endregion
 
+// region wardrobe
+// Which model file she wears and which of its parts show. Same idea as the Animations tab: the real avatar sits beside
+// the controls. Picking another outfit reloads it; ticking a part acts on it live.
+const wd = { models: [], model: "", hidden: {}, shown: "", parts: [], dirty: false, opening: false };
+
+const wdFrame = () => $("wd-preview").querySelector("iframe");
+const wdPost = (message) => wdFrame()?.contentWindow?.postMessage(message, location.origin);
+const wdStatus = (text) => { $("wd-status").textContent = text; };
+
+window.addEventListener("message", (event) => {
+  if (event.origin !== location.origin || event.source !== wdFrame()?.contentWindow) return;
+  const message = event.data || {};
+  if (message.type !== "ifa-avatar") return;
+  wd.shown = message.model || "";
+  wd.parts = message.parts || [];
+  const hidden = new Set(wd.hidden[wd.shown] || []);
+  for (const part of wd.parts) { // bring the preview in line with choices that aren't saved yet
+    if (part.visible === hidden.has(part.name)) wdPost({ type: "ifa-part", name: part.name, visible: !hidden.has(part.name) });
+  }
+  renderWardrobe();
+});
+
+function mountWardrobeFrame(info) {
+  const frame = document.createElement("iframe");
+  frame.title = "Ifa's avatar, for trying outfits";
+  frame.src = `/avatar/avatar.html?port=${info.port}&key=${encodeURIComponent(info.key)}` +
+    (wd.model ? `&model=${encodeURIComponent(wd.model)}` : "");
+  wdFrame()?.remove();
+  $("wd-preview").appendChild(frame);
+}
+
+async function openWardrobe() {
+  if (wd.opening) return;
+  wd.opening = true;
+  const note = $("wd-note");
+  try {
+    await loadWardrobe();
+    if (!wdFrame()) {
+      note.hidden = false;
+      note.textContent = "Loading…";
+      const info = await api("/api/avatar");
+      if (!info.ready) {
+        note.textContent = "Downloading the character (about 20 MB)…";
+        setTimeout(() => { if (!$("wardrobe-view").hidden) openWardrobe(); }, 3000);
+      } else {
+        mountWardrobeFrame(info);
+        note.hidden = true;
+      }
+    }
+  } catch (e) {
+    note.textContent = `Couldn't open the preview: ${e.message}`;
+  } finally {
+    wd.opening = false;
+  }
+}
+
+function closeWardrobe() {
+  wdFrame()?.remove();
+  wd.parts = [];
+}
+
+async function loadWardrobe() {
+  const data = await api("/api/avatar/wardrobe");
+  wd.models = data.models;
+  if (!wd.dirty) { wd.model = data.wardrobe.model; wd.hidden = data.wardrobe.hidden; }
+  renderWardrobe();
+}
+
+function markWardrobeDirty() {
+  wd.dirty = true;
+  $("wd-save").disabled = false;
+  wdStatus("Unsaved changes");
+}
+
+function renderWardrobe() {
+  $("wd-files").textContent = `${wd.models.length} outfit file${wd.models.length === 1 ? "" : "s"} found.`;
+  const select = $("wd-model");
+  select.replaceChildren(el("option", { value: "" }, "Default (utsuwa.vrm)"),
+    ...wd.models.map((m) => el("option", { value: m.name }, `${m.name} (${(m.size / 1048576).toFixed(1)} MB)`)));
+  select.value = wd.model;
+  const box = $("wd-parts");
+  box.replaceChildren();
+  const hidden = new Set(wd.hidden[wd.shown] || []);
+  if (!wd.parts.length) box.append(el("span", { class: "anim-muted" }, "Loading the model…"));
+  for (const part of wd.parts.slice().sort((a, b) => a.name.localeCompare(b.name))) {
+    const checkbox = el("input", { type: "checkbox" });
+    checkbox.checked = !hidden.has(part.name);
+    checkbox.addEventListener("change", () => {
+      const now = new Set(wd.hidden[wd.shown] || []);
+      if (checkbox.checked) now.delete(part.name); else now.add(part.name);
+      wd.hidden[wd.shown] = [...now];
+      if (!wd.hidden[wd.shown].length) delete wd.hidden[wd.shown];
+      wdPost({ type: "ifa-part", name: part.name, visible: checkbox.checked });
+      markWardrobeDirty();
+    });
+    box.append(el("label", { class: "wd-part" }, checkbox, part.name));
+  }
+  $("wd-save").disabled = !wd.dirty;
+}
+
+async function saveWardrobe() {
+  $("wd-save").disabled = true;
+  try {
+    const data = await api("/api/avatar/wardrobe", { model: wd.model, hidden: wd.hidden });
+    wd.models = data.models;
+    wd.model = data.wardrobe.model;
+    wd.hidden = data.wardrobe.hidden;
+    wd.dirty = false;
+    wdStatus("Saved. The Avatar tab uses it from now on.");
+    renderWardrobe();
+  } catch (e) {
+    $("wd-save").disabled = false;
+    wdStatus(`Couldn't save: ${e.message}`);
+  }
+}
+// endregion
+
 async function playClip(id, button) {
   try {
     if (!tx.urls[id]) {
@@ -986,6 +1129,16 @@ $("tab-control").addEventListener("click", () => showView("control"));
 $("tab-transcripts").addEventListener("click", () => showView("transcripts"));
 $("tab-avatar").addEventListener("click", () => showView("avatar"));
 $("tab-animations").addEventListener("click", () => showView("animations"));
+$("tab-wardrobe").addEventListener("click", () => showView("wardrobe"));
+$("wd-save").addEventListener("click", saveWardrobe);
+$("wd-refresh").addEventListener("click", () => loadWardrobe().then(() => wdStatus("Refreshed")).catch((e) => wdStatus(e.message)));
+$("wd-model").addEventListener("change", () => {
+  wd.model = $("wd-model").value;
+  wd.parts = [];
+  markWardrobeDirty();
+  renderWardrobe();
+  api("/api/avatar").then(mountWardrobeFrame).catch((e) => wdStatus(e.message));
+});
 $("anim-save").addEventListener("click", saveAnimations);
 $("anim-stop").addEventListener("click", () => { animPost({ type: "ifa-preview-stop" }); animStatus(""); });
 $("anim-refresh").addEventListener("click", () => loadAnimations().then(() => animStatus("Refreshed")).catch((e) => animStatus(e.message)));
@@ -1005,6 +1158,7 @@ $("tx-export").addEventListener("click", async () => {
 if (location.hash === "#transcripts") showView("transcripts");
 if (location.hash === "#avatar") showView("avatar");
 if (location.hash === "#animations") showView("animations");
+if (location.hash === "#wardrobe") showView("wardrobe");
 // endregion
 
 loadSettings().then(() => Promise.all([loadChecks(), loadSetup(), loadApps(), loadPrompts(), loadMemories()])).catch((e) => banner("Couldn't load settings: " + e.message, "error"));
