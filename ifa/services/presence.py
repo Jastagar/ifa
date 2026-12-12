@@ -20,6 +20,7 @@ from dataclasses import dataclass
 import numpy as np
 
 IDLE, LISTENING, THINKING, SPEAKING = "IDLE", "LISTENING", "THINKING", "SPEAKING"
+NEUTRAL = "neutral"  # the mood she speaks in unless something sets another (see the avatar's Animations tab)
 
 FFT_SIZE = 256
 SMOOTHING = 0.8  # like a browser AnalyserNode, which Aikeya's lip-sync was tuned on
@@ -66,6 +67,11 @@ class Presence:
         self._phase = IDLE
         self._clips: list[_Clip] = []
         self._subtitle = ""
+        self._emotion = NEUTRAL
+
+    def set_emotion(self, emotion: str) -> None:
+        with self._lock:
+            self._emotion = emotion or NEUTRAL
 
     def set_phase(self, phase: str) -> None:
         with self._lock:
@@ -96,6 +102,7 @@ class Presence:
                 "phase": SPEAKING if speaking else self._phase,
                 "bands": bands,
                 "subtitle": self._subtitle if speaking else "",
+                "emotion": self._emotion if speaking else NEUTRAL,
             }
 
 

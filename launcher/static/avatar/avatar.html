@@ -67,6 +67,7 @@ function streamBridge() {
     phase: () => state.phase,
     bands: () => (state.bands ? state.bands.join(',') : ''),
     subtitle: () => state.subtitle,
+    emotion: () => state.emotion || 'neutral',
     log: (t) => console.log('[avatar]', t),
   };
 }
@@ -85,8 +86,13 @@ function updateSubtitle() {
 }
 const ASSETS = './aikeya/';
 const MODEL_URL = ASSETS + 'models/utsuwa.vrm';
-const IDLE_URLS = ['idle', 'idle_2', 'idle_3', 'idle_4', 'idle_5'].map((n) => `${ASSETS}animations/${n}.vrma`);
-const TALKING_URL = ASSETS + 'animations/talking.vrma';
+const ANIM_DIR = ASSETS + 'animations/';
+// What plays when. The launcher's Animations tab writes aikeya/animation-map.json; without it she behaves as before.
+// Keep in step with DEFAULTS in launcher/avatar_map.py.
+const DEFAULT_MAP = { slots: {
+  idle: { clips: ['idle.vrma', 'idle_2.vrma', 'idle_3.vrma', 'idle_4.vrma', 'idle_5.vrma'] },
+  talking: { clips: ['talking.vrma'] },
+} };
 const ASLEEP = new Set(['STOPPED', 'SEARCHING', 'CONNECTING']);
 
 // Arms relaxed at the sides, used until the first animation arrives (Aikeya's VRM_POSE_CONFIG).
@@ -256,45 +262,169 @@ function setExpression(name, value) {
   if (expressionNames.has(name)) vrm.expressionManager.setValue(name, value);
 }
 
-// === Idle and talking animations (Aikeya: random idle every 1-2 loops, crossfade to talking) ===
-let idleClips = [];
-let idleAction = null;
-let talkingAction = null;
-let lastIdle = -1;
-let idleTimer = null;
-let talking = false;
+// === Animation slots: which clips play when ===
+// A slot is a state of Ifa's (idle, listening, thinking, talking) or, while she speaks, a mood. Each holds clips to
+// pick from at random and an optional face expression. Slots with no clips fall back: a mood to talking, and
+// talking, listening and thinking to idle.
+const SLOT_FADE = 0.35;
+const SLOT_EXPRESSION = 0.6;
+// Driven by lip-sync and blinking; a slot's expression must not fight them.
+const RESERVED = new Set(['aa', 'ih', 'ou', 'ee', 'oh', 'blink', 'blinkLeft', 'blinkRight', 'lookUp', 'lookDown', 'lookLeft', 'lookRight']);
+let animationMap = DEFAULT_MAP;
+const clipCache = new Map(); // file name -> Promise of its clip (null if it can't be played)
+const clipStatus = {};       // file name -> loaded?
+const slotClips = {};        // slot -> loaded clips
+const lastClip = new Map();  // slot -> the clip it played last, so a repeat is avoided
+const slotExpression = new Map(); // expression name -> weight now
+let slotsReady = false;
+let currentSlot = null;
+let currentAction = null;
+let slotTimer = null;
+let previewing = false;
 
-function playNextIdle(fade) {
-  if (!idleClips.length) return;
-  let index = 0;
-  if (idleClips.length > 1) {
-    do { index = Math.floor(Math.random() * idleClips.length); } while (index === lastIdle);
+async function fetchMap() {
+  try {
+    const response = await fetch(`${ASSETS}animation-map.json?${Date.now()}`, { cache: 'no-store' });
+    if (!response.ok) return DEFAULT_MAP;
+    const saved = await response.json();
+    return { slots: { ...DEFAULT_MAP.slots, ...(saved.slots || {}) } };
+  } catch (e) {
+    return DEFAULT_MAP;
   }
-  lastIdle = index;
-  const clip = idleClips[index];
+}
+
+function loadMappedClip(file) {
+  if (!clipCache.has(file)) {
+    const playable = /\.vrma$/i.test(file) && !/[\\/]/.test(file);
+    if (!playable) bridge.log(`${file}: only .vrma files can be played (convert .bvh/.fbx first)`);
+    clipCache.set(file, (playable ? loadClip(ANIM_DIR + encodeURIComponent(file)) : Promise.resolve(null))
+      .then((clip) => { clipStatus[file] = Boolean(clip); return clip; }));
+  }
+  return clipCache.get(file);
+}
+
+async function loadSlots(map) {
+  animationMap = map;
+  for (const name of Object.keys(slotClips)) delete slotClips[name];
+  await Promise.all(Object.entries(map.slots).map(async ([name, slot]) => {
+    const clips = await Promise.all((slot.clips || []).map(loadMappedClip));
+    slotClips[name] = clips.filter(Boolean);
+  }));
+}
+
+function pickClip(slot) {
+  const clips = slotClips[slot] || [];
+  if (clips.length < 2) return clips[0] || null;
+  let clip;
+  do { clip = clips[Math.floor(Math.random() * clips.length)]; } while (clip === lastClip.get(slot));
+  return clip;
+}
+
+function startClip(clip, slot, fade) {
   const next = mixer.clipAction(clip);
   next.setLoop(THREE.LoopRepeat, Infinity);
-  if (idleAction && idleAction !== next) idleAction.fadeOut(fade);
+  if (currentAction && currentAction !== next) currentAction.fadeOut(fade);
   next.reset().fadeIn(fade).play();
-  idleAction = next;
-  clearTimeout(idleTimer);
-  idleTimer = setTimeout(function cycle() {
-    if (talking) idleTimer = setTimeout(cycle, clip.duration * 1000);
-    else playNextIdle(1.2);
-  }, clip.duration * (1 + Math.random()) * 1000);
-}
-
-function setTalking(on) {
-  if (on === talking || !mixer) return;
-  talking = on;
-  if (on && talkingAction) {
-    idleAction?.fadeOut(0.3);
-    talkingAction.reset().fadeIn(0.3).play();
-  } else if (!on) {
-    talkingAction?.fadeOut(0.3);
-    idleAction?.reset().fadeIn(0.3).play();
+  currentAction = next;
+  currentSlot = slot;
+  lastClip.set(slot, clip);
+  clearTimeout(slotTimer);
+  // Idle moves on to another clip every loop or two (as Aikeya does); the other slots just loop.
+  if (slot === 'idle' && slotClips.idle.length > 1) {
+    slotTimer = setTimeout(() => { if (currentSlot === 'idle' && !previewing) playSlot('idle', 1.2); },
+      clip.duration * (1 + Math.random()) * 1000);
   }
 }
+
+function playSlot(slot, fade = SLOT_FADE) {
+  const clip = pickClip(slot);
+  if (!clip) return false;
+  startClip(clip, slot, fade);
+  return true;
+}
+
+function hasClips(slot) {
+  return (slotClips[slot] || []).length > 0;
+}
+
+function wantedSlot(phase) {
+  if (previewing) return currentSlot;
+  if (phase === 'SPEAKING') {
+    const emotion = (bridge.emotion && bridge.emotion()) || 'neutral';
+    if (emotion !== 'neutral' && hasClips(emotion)) return emotion;
+    if (hasClips('talking')) return 'talking';
+  } else if (phase === 'THINKING' && hasClips('thinking')) {
+    return 'thinking';
+  } else if (phase === 'LISTENING' && hasClips('listening')) {
+    return 'listening';
+  }
+  return 'idle';
+}
+
+function updateSlot(phase) {
+  if (!slotsReady) return;
+  const wanted = wantedSlot(phase);
+  if (wanted === currentSlot) return;
+  if (!playSlot(wanted)) { // nothing mapped, not even idle: let her settle into the rest pose
+    currentAction?.fadeOut(SLOT_FADE);
+    currentAction = null;
+    currentSlot = wanted;
+  }
+}
+
+// The active slot's face expression, eased in and out. Set before blinking and lip-sync, which win.
+function updateSlotExpression(dt) {
+  const active = animationMap.slots?.[currentSlot]?.expression || '';
+  if (active && !RESERVED.has(active) && !slotExpression.has(active)) slotExpression.set(active, 0);
+  const k = 1 - Math.exp(-5 * dt);
+  for (const [name, weight] of slotExpression) {
+    const target = name === active ? SLOT_EXPRESSION : 0;
+    const next = weight + (target - weight) * k;
+    if (!target && next < 0.005) { slotExpression.delete(name); setExpression(name, 0); continue; }
+    slotExpression.set(name, next);
+    setExpression(name, next);
+  }
+}
+
+// --- the launcher's Animations tab embeds this page and talks to it ---
+function announce() {
+  if (window.parent === window) return;
+  window.parent.postMessage({
+    type: 'ifa-avatar',
+    expressions: [...expressionNames].filter((n) => !RESERVED.has(n)),
+    failed: Object.keys(clipStatus).filter((file) => !clipStatus[file]),
+  }, location.origin);
+}
+
+async function previewFile(file) {
+  const clip = await loadMappedClip(file);
+  window.parent.postMessage({ type: 'ifa-avatar-preview', file, ok: Boolean(clip) }, location.origin);
+  if (!clip) return;
+  previewing = true;
+  startClip(clip, '__preview__', SLOT_FADE);
+}
+
+function stopPreview() {
+  previewing = false;
+  currentSlot = null; // the next frame picks what she should be doing now
+}
+
+async function reloadMap() {
+  stopPreview();
+  clipCache.clear();
+  for (const file of Object.keys(clipStatus)) delete clipStatus[file];
+  await loadSlots(await fetchMap());
+  announce();
+}
+
+window.addEventListener('message', (event) => {
+  if (event.origin !== location.origin || event.source !== window.parent || !vrm || !mixer) return;
+  const message = event.data || {};
+  if (message.type === 'ifa-hello') announce();
+  else if (message.type === 'ifa-preview' && typeof message.file === 'string') previewFile(message.file);
+  else if (message.type === 'ifa-preview-stop') stopPreview();
+  else if (message.type === 'ifa-reload-map') reloadMap();
+});
 
 // === Lip-sync (Aikeya's analyzer: frequency bands -> mouth shapes) ===
 // The app sends "volume,low,lowMid,mid,high" for the voice playing right now, each 0-1.
@@ -460,16 +590,17 @@ renderer.setAnimationLoop(() => {
   if (vrm && mixer) {
     const phase = bridge.phase();
     const speaking = phase === 'SPEAKING';
-    setTalking(speaking);
+    updateSlot(phase);
     mixer.update(dt);
     // The idle animations move her hips around the floor; keep her where she stands (height still moves).
     const hips = vrm.humanoid.getNormalizedBoneNode('hips');
     if (hips && hipsRest) { hips.position.x = hipsRest.x; hips.position.z = hipsRest.z; }
     if (flip) stepFlip(performance.now());
     updateMood(phase, dt);
+    updateSlotExpression(dt);
     updateMouth(speaking);
     setExpression('blink', Math.max(blinkValue(dt), mood.sleepy * 0.75));
-    setExpression('relaxed', phase === 'IDLE' ? 0.25 : 0);
+    setExpression('relaxed', Math.max(phase === 'IDLE' ? 0.25 : 0, slotExpression.get('relaxed') || 0));
     for (const k in mouth) setExpression(k, mouth[k]);
     vrm.update(dt);
   }
@@ -504,14 +635,11 @@ loader().loadAsync(MODEL_URL).then(async (gltf) => {
   if (vrm.lookAt) vrm.lookAt.target = gaze;
   mixer = new THREE.AnimationMixer(vrm.scene);
 
-  const [talkingClip, ...idles] = await Promise.all([loadClip(TALKING_URL), ...IDLE_URLS.map(loadClip)]);
-  idleClips = idles.filter(Boolean);
-  if (talkingClip) {
-    talkingAction = mixer.clipAction(talkingClip);
-    talkingAction.setLoop(THREE.LoopRepeat, Infinity);
-  }
-  playNextIdle(0.5);
-  bridge.log(`ready (${idleClips.length} idle animations, talking ${talkingClip ? 'yes' : 'no'})`);
+  await loadSlots(await fetchMap());
+  slotsReady = true;
+  const counts = Object.entries(slotClips).filter(([, clips]) => clips.length).map(([name, clips]) => `${name} ${clips.length}`);
+  bridge.log(`ready (animations: ${counts.join(', ') || 'none'})`);
+  announce();
 }).catch((e) => bridge.log(`Couldn't load the character: ${e.message}`));
 </script>
 </body>

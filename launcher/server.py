@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 from ifa.services import custom_apps, memory_store, prompts
 from ifa.skills.enums import App
-from launcher import avatar_assets, env_file
+from launcher import avatar_assets, avatar_map, env_file
 from launcher.agent_process import AgentProcess, LogBuffer
 from launcher.setup_steps import SetupRunner, display, plan
 from launcher.settings_schema import BY_KEY, GROUPS, SETTINGS, normalize
@@ -28,7 +28,8 @@ CUSTOM_KEY = re.compile(r"^[A-Z_][A-Z0-9_]{0,63}$")
 MAX_BODY = 64_000
 AVATAR_PORT = 8791
 AVATAR_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-                ".vrm": "application/octet-stream", ".vrma": "application/octet-stream", "": "text/plain; charset=utf-8"}
+                ".vrm": "application/octet-stream", ".vrma": "application/octet-stream", ".json": "application/json",
+                "": "text/plain; charset=utf-8"}
 
 
 class Launcher:
@@ -353,6 +354,8 @@ def make_handler(launcher: Launcher, token: str, port: int, lan_key: str | None 
                     self._json(HTTPStatus.NOT_FOUND, {"error": f"no audio: {exc}"})
             elif url.path == "/api/avatar":
                 self._json(HTTPStatus.OK, launcher.avatar())
+            elif url.path == "/api/avatar/animations":
+                self._json(HTTPStatus.OK, avatar_map.state())
             elif url.path.startswith("/avatar/"):
                 self._avatar_file(url.path[len("/avatar/"):])
             elif url.path == "/api/logs/report":
@@ -393,6 +396,8 @@ def make_handler(launcher: Launcher, token: str, port: int, lan_key: str | None 
                     self._json(HTTPStatus.OK, launcher.save_prompts(body))
                 elif path == "/api/memory":
                     self._json(HTTPStatus.OK, launcher.save_memories(body))
+                elif path == "/api/avatar/animations":
+                    self._json(HTTPStatus.OK, avatar_map.save(body))
                 elif path == "/api/setup/run":
                     self._json(HTTPStatus.OK, launcher.run_setup(body))
                 elif path == "/api/logs/share":
