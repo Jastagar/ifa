@@ -30,6 +30,11 @@ class SplitTests(unittest.TestCase):
         self.assertEqual(moods.split("[happy] Yes [laugh] really."), [("happy", "Yes [laugh] really.")])
         self.assertEqual(moods.split("[Clear Throat] Well."), [(None, "[clear throat] Well.")])
 
+    def test_sound_tags_can_be_switched_off(self):
+        with mock.patch.dict(os.environ, {"IFA_SOUND_TAGS": "0"}):
+            self.assertEqual(moods.split("[sigh] Fine."), [(None, "Fine.")])
+            self.assertNotIn("[laugh]", moods.framing())
+
     def test_display_removes_sound_and_style_tags(self):
         self.assertEqual(moods.display("[sigh] Oh no, [laugh] really? [happy] Yes."), "Oh no, really? Yes.")
 

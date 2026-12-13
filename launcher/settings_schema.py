@@ -127,6 +127,15 @@ SETTINGS = (
             "e.g. One sec.|Just a sec. Empty uses the built-in list."),
     Setting("IFA_TTS_COOLDOWN_MS", "Echo cooldown (ms)", "speaking", "number", "500",
             "After Ifa speaks, ignore the mic this long so she doesn't hear herself.", minimum=0, maximum=5000),
+    Setting("IFA_SOUND_TAGS", "Sound tags in speech", "speaking", "bool", "1",
+            "Let the model put [laugh], [chuckle], [sigh], [gasp] or [groan] in a sentence; the voice says them as sounds. "
+            "Turn off if she overuses them."),
+    Setting("IFA_MOOD_SOUNDS", "Mood sounds (experiment)", "speaking", "bool", "0",
+            "When her mood changes to sad, tired, annoyed, happy, excited or angry, she sometimes makes the matching sound first "
+            "(a sigh, chuckle, laugh or groan)."),
+    Setting("IFA_VOICE_STYLE", "Voice style tokens (experiment)", "speaking", "bool", "0",
+            "Put Chatterbox Turbo's style token ([happy], [angry], [sarcastic], [surprised]) in front of sentences spoken in "
+            "a matching mood. Undocumented by Resemble, so listen before keeping it on. scripts/try_voice.py lets you hear it."),
 
     Setting("IFA_COMMANDS_ENABLED", "Allow running commands", "tools", "bool", "1",
             "Lets Ifa run terminal commands (cmd.exe on Windows). It always asks first and runs only after you say yes."),

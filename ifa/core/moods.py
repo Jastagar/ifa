@@ -38,12 +38,15 @@ def framing() -> str:
     """The part of the system prompt that teaches the model to tag its replies."""
     names = " ".join(f"[{mood}]" for mood in MOODS)
     sounds = " ".join(f"[{sound}]" for sound in MODEL_SOUNDS)
+    sound_rules = (
+        f"Sound tags: very rarely, where a person would really make the sound, put one of {sounds} inside a sentence. "
+        "It is voiced as a sound, not read as a word. At most one per reply, and never as the first thing in a reply.\n"
+    ) if _sound_tags_on() else ""
     return (
         f"Mood tags: begin every reply with one mood tag in square brackets, from: {names}. It sets how your face and "
         "body act while you say it, and is never spoken. Use [neutral] for plain answers and pick another mood only when "
         "it really fits what you are saying. If your mood changes mid-reply, put the new tag before that sentence.\n"
-        f"Sound tags: very rarely, where a person would really make the sound, put one of {sounds} inside a sentence. "
-        "It is voiced as a sound, not read as a word. At most one per reply, and never as the first thing in a reply.\n"
+        + sound_rules +
         "Never write any other word in square brackets."
     )
 
@@ -58,7 +61,7 @@ def split(text: str) -> list[tuple[str | None, str]]:
     segments: list[list] = [[None, pieces[0]]]
     for tag, words in zip(pieces[1::2], pieces[2::2]):
         name = " ".join(tag.lower().split())
-        if name in SOUNDS:
+        if name in SOUNDS and _sound_tags_on():
             segments[-1][1] += f" [{name}] {words}"
         elif name in MOODS:
             segments.append([name, words])
@@ -88,6 +91,11 @@ def for_voice(words: str, mood: str, mood_changed: bool, rng: random.Random | No
     if _switched_on("IFA_VOICE_STYLE") and mood in MOOD_STYLE:  # every sentence: each is voiced on its own
         spoken = f"[{MOOD_STYLE[mood]}] {spoken}"
     return spoken
+
+
+def _sound_tags_on() -> bool:
+    """IFA_SOUND_TAGS, on unless set to 0/false/no/off: may the model's sound tags reach the voice?"""
+    return os.environ.get("IFA_SOUND_TAGS", "1").strip().lower() not in {"0", "false", "no", "off"}
 
 
 def _switched_on(name: str) -> bool:
