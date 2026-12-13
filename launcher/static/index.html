@@ -135,6 +135,20 @@ nav.groups a:hover { color: var(--text); }
 .anim-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .anim-row select { width: auto; max-width: 100%; }
 @media (max-width: 900px) { #animations-view, #wardrobe-view { grid-template-columns: 1fr; height: auto; } #anim-preview, #wd-preview { height: 60vh; } }
+#states-view { display: block; padding: 12px 16px 40px; max-width: 1100px; margin: 0 auto; }
+.st-grid { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 16px; align-items: start; }
+.st-list { display: flex; flex-direction: column; gap: 6px; }
+.st-list button { text-align: left; }
+.st-list button.active { border-color: var(--accent); font-weight: 600; }
+.st-list .tag { color: var(--muted); font-size: 11px; font-weight: 400; margin-left: 6px; }
+.st-field { display: grid; gap: 3px; margin: 8px 0; font-size: 12px; color: var(--muted); }
+.st-field input, .st-field select, .st-field textarea { color: var(--text); }
+.st-field textarea { min-height: 84px; resize: vertical; font: inherit; }
+.st-row { display: grid; grid-template-columns: 110px minmax(120px, 170px) 80px minmax(0, 1fr) auto auto; gap: 6px; align-items: center; margin-bottom: 6px; }
+.st-row.exit { grid-template-columns: 150px minmax(0, 1fr) auto; }
+.st-log { font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.st-log .no { color: var(--warn); }
+@media (max-width: 900px) { .st-grid { grid-template-columns: 1fr; } .st-row, .st-row.exit { grid-template-columns: 1fr; } }
 .wd-part { display: flex; gap: 8px; align-items: center; padding: 3px 0; font-size: 13px; }
 .tx-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .tx-tools select { width: auto; }
@@ -155,6 +169,7 @@ nav.groups a:hover { color: var(--text); }
     <button id="tab-avatar" class="small" type="button">Avatar</button>
     <button id="tab-animations" class="small" type="button">Animations</button>
     <button id="tab-wardrobe" class="small" type="button">Wardrobe</button>
+    <button id="tab-states" class="small" type="button">States</button>
   </nav>
   <span id="status" class="pill"><i></i><b>…</b></span>
   <span class="spacer"></span>
@@ -295,6 +310,23 @@ nav.groups a:hover { color: var(--text); }
       <p class="hint">Untick a piece of clothing to hide it. Only parts named …_CLOTH are listed, and only models that keep clothes as separate parts have any; clothes drawn into the body can't be hidden here.</p>
       <div id="wd-parts"></div></div>
   </div>
+</div>
+<div id="states-view" hidden>
+  <div class="anim-tools">
+    <button id="st-save" class="primary" type="button" disabled>Save</button>
+    <span id="st-live" class="pill"><b>Ifa isn't running</b></span>
+    <span id="st-status" class="anim-muted"></span>
+  </div>
+  <p class="anim-muted">A state changes what Ifa is told while she's in it, which actions she may do, and which other states she can move to.
+    She switches by writing <code>[go: state]</code> or <code>[do: action]</code> in her reply (never spoken). Each exit's sentence is the
+    condition she judges herself. Saved to <code>states.json</code> on this PC only; without it, <code>states.example.json</code> is used.
+    Actions play clips from <code>aikeya/animations/</code>; the phone needs those files bundled too.</p>
+  <div class="st-grid">
+    <div class="st-list" id="st-list"></div>
+    <div id="st-editor"></div>
+  </div>
+  <div class="card" style="margin-top:16px"><h2>Recent decisions <button id="st-refresh" class="small" type="button" style="margin-left:auto">Refresh</button></h2>
+    <div id="st-log" class="steps st-log" style="padding:8px 16px 12px"></div></div>
 </div>
 <script>
 const TOKEN = "__LAUNCHER_TOKEN__";
@@ -758,14 +790,16 @@ window.addEventListener("beforeunload", (ev) => {
 const tx = { items: [], status: "new", offset: 0, audio: null, urls: {} };
 
 function showView(name) {
-  const transcripts = name === "transcripts", avatar = name === "avatar", animations = name === "animations", wardrobe = name === "wardrobe";
-  $("control-view").hidden = transcripts || avatar || animations || wardrobe;
+  const transcripts = name === "transcripts", avatar = name === "avatar", animations = name === "animations", wardrobe = name === "wardrobe", states = name === "states";
+  $("control-view").hidden = transcripts || avatar || animations || wardrobe || states;
+  $("states-view").hidden = !states;
+  $("tab-states").classList.toggle("active", states);
   $("wardrobe-view").hidden = !wardrobe;
   $("tab-wardrobe").classList.toggle("active", wardrobe);
   $("transcripts-view").hidden = !transcripts;
   $("avatar-view").hidden = !avatar;
   $("animations-view").hidden = !animations;
-  $("tab-control").classList.toggle("active", !transcripts && !avatar && !animations && !wardrobe);
+  $("tab-control").classList.toggle("active", !transcripts && !avatar && !animations && !wardrobe && !states);
   $("tab-transcripts").classList.toggle("active", transcripts);
   $("tab-avatar").classList.toggle("active", avatar);
   $("tab-animations").classList.toggle("active", animations);
@@ -773,6 +807,7 @@ function showView(name) {
   if (avatar) openAvatar(); else closeAvatar();
   if (animations) openAnimations(); else closeAnimations();
   if (wardrobe) openWardrobe(); else closeWardrobe();
+  if (states) openStates(); else closeStates();
   history.replaceState(null, "", name === "control" ? "#" : "#" + name);
 }
 
@@ -928,6 +963,165 @@ async function saveAnimations() {
   } catch (e) {
     $("anim-save").disabled = false;
     animStatus(`Couldn't save: ${e.message}`);
+  }
+}
+// endregion
+
+// region states
+// The character states (states.json): each has a prompt, actions and exits. The model judges the exits itself.
+const st = { config: { default: "", states: [] }, moods: [], kinds: [], files: [], live: null, selected: "", dirty: false, timer: null };
+const stStatus = (text) => { $("st-status").textContent = text; };
+const stCurrent = () => st.config.states.find((x) => x.id === st.selected);
+
+async function openStates() {
+  try {
+    const data = await api("/api/states");
+    Object.assign(st, { moods: data.moods, kinds: data.kinds, files: data.files, live: data.live });
+    if (!st.dirty) st.config = data.config;
+    if (!stCurrent()) st.selected = st.config.default || st.config.states[0]?.id || "";
+    renderStates();
+    clearInterval(st.timer);
+    st.timer = setInterval(refreshLive, 3000);
+  } catch (e) { stStatus(`Couldn't load: ${e.message}`); }
+}
+
+function closeStates() { clearInterval(st.timer); st.timer = null; }
+
+async function refreshLive() {
+  try { st.live = (await api("/api/states")).live; renderLive(); } catch (e) { /* the launcher is busy; try again */ }
+}
+
+function markStatesDirty() { st.dirty = true; $("st-save").disabled = false; stStatus("Unsaved changes"); }
+
+function renderLive() {
+  const live = st.live;
+  $("st-live").replaceChildren(el("b", {}, live?.enabled ? `Now: ${live.label || live.state}${live.held ? ` · doing ${live.held.id}` : ""}` : "Ifa isn't running"));
+  const log = $("st-log");
+  log.replaceChildren();
+  const rows = live?.decisions || [];
+  if (!rows.length) log.append(el("span", { class: "anim-muted" }, live ? "No decisions yet." : "Start Ifa to see what she decides."));
+  for (const d of rows.slice(0, 20)) {
+    log.append(el("div", { class: d.ok ? "" : "no" }, `${d.time} ${d.source}: ${d.kind} ${d.id} ${d.ok ? "accepted" : `ignored (${d.note})`} → ${d.state}`));
+  }
+}
+
+function field(label, control) { return el("label", { class: "st-field" }, label, control); }
+
+function textInput(value, onChange, attrs = {}) {
+  const input = el("input", { type: "text", ...attrs });
+  input.value = value;
+  input.addEventListener("input", () => { onChange(input.value); markStatesDirty(); });
+  return input;
+}
+
+function selectOf(options, value, onChange, blankLabel) {
+  const select = el("select", {}, blankLabel !== undefined ? el("option", { value: "" }, blankLabel) : null,
+    ...options.map((o) => el("option", { value: o.value ?? o }, o.label ?? o)));
+  select.value = value;
+  select.addEventListener("change", () => { onChange(select.value); markStatesDirty(); });
+  return select;
+}
+
+function renderStates() {
+  const list = $("st-list");
+  list.replaceChildren(...st.config.states.map((x) => el("button", {
+    type: "button", class: "small" + (x.id === st.selected ? " active" : ""),
+    onclick: () => { st.selected = x.id; renderStates(); },
+  }, x.label || x.id, x.id === st.config.default ? el("span", { class: "tag" }, "start") : null)),
+  el("button", { type: "button", class: "small", onclick: addState }, "+ Add state"));
+  renderEditor();
+  renderLive();
+  $("st-save").disabled = !st.dirty;
+}
+
+function addState() {
+  const id = (prompt("Id for the new state (lowercase letters, digits, underscores):") || "").trim();
+  if (!id) return;
+  if (!/^[a-z][a-z0-9_]{0,23}$/.test(id)) { stStatus("Use lowercase letters, digits and underscores, starting with a letter."); return; }
+  if (st.config.states.some((x) => x.id === id)) { stStatus(`There is already a state called ${id}.`); return; }
+  st.config.states.push({ id, label: id, prompt: "", mood: "", actions: [], transitions: [] });
+  st.selected = id;
+  markStatesDirty();
+  renderStates();
+}
+
+function renderEditor() {
+  const box = $("st-editor");
+  const x = stCurrent();
+  if (!x) { box.replaceChildren(el("p", { class: "anim-muted" }, "No states yet. Add one.")); return; }
+  const others = st.config.states.filter((o) => o.id !== x.id).map((o) => ({ value: o.id, label: o.label || o.id }));
+
+  const actions = el("div", {}, ...x.actions.map((a, i) => el("div", { class: "st-row" },
+    textInput(a.id, (v) => { a.id = v.trim().toLowerCase(); }, { placeholder: "id", "aria-label": "Action id" }),
+    selectOf(st.files, a.clip, (v) => { a.clip = v; }, "(no animation yet)"),
+    selectOf(st.kinds, a.kind, (v) => { a.kind = v; }),
+    textInput(a.when, (v) => { a.when = v; }, { placeholder: "when she should do it", "aria-label": "When to do it" }),
+    el("button", { type: "button", class: "small", title: "Go to this state and do the action on the avatar", onclick: () => tryAction(x.id, a.id) }, "Try"),
+    el("button", { type: "button", class: "small", title: "Remove", onclick: () => { x.actions.splice(i, 1); markStatesDirty(); renderEditor(); } }, "✕"))));
+
+  const exits = el("div", {}, ...x.transitions.map((t, i) => el("div", { class: "st-row exit" },
+    selectOf(others, t.to, (v) => { t.to = v; }),
+    textInput(t.when, (v) => { t.when = v; }, { placeholder: "when she should move there", "aria-label": "Condition" }),
+    el("button", { type: "button", class: "small", title: "Remove", onclick: () => { x.transitions.splice(i, 1); markStatesDirty(); renderEditor(); } }, "✕"))));
+
+  const prompt = el("textarea", { "aria-label": "Prompt" });
+  prompt.value = x.prompt;
+  prompt.addEventListener("input", () => { x.prompt = prompt.value; markStatesDirty(); });
+
+  box.replaceChildren(el("div", { class: "card anim-slot" },
+    el("h3", {}, x.label || x.id, el("span", { class: "anim-muted" }, `  (${x.id})`)),
+    field("Name", textInput(x.label, (v) => { x.label = v; })),
+    field("Prompt, added to what she is told while in this state", prompt),
+    field("Default mood for the avatar", selectOf(st.moods, x.mood, (v) => { x.mood = v; }, "(none)")),
+    el("div", { class: "anim-row" },
+      el("label", { class: "wd-part" }, Object.assign(el("input", { type: "radio", name: "st-default" }), { checked: st.config.default === x.id,
+        onchange: () => { st.config.default = x.id; markStatesDirty(); renderStates(); } }), "Start here"),
+      el("button", { type: "button", class: "small", onclick: () => forceState(x.id) }, "Go to this state now"),
+      el("button", { type: "button", class: "small danger", onclick: () => deleteState(x.id) }, "Delete")),
+    el("div", { class: "anim-group" }, "Actions she can do here"),
+    actions,
+    el("button", { type: "button", class: "small", onclick: () => { x.actions.push({ id: "", clip: "", kind: "once", when: "" }); markStatesDirty(); renderEditor(); } }, "+ Add action"),
+    el("div", { class: "anim-group" }, "States she can move to from here"),
+    exits,
+    el("button", { type: "button", class: "small", disabled: !others.length,
+      onclick: () => { x.transitions.push({ to: others[0].value, when: "" }); markStatesDirty(); renderEditor(); } }, "+ Add exit")));
+}
+
+function deleteState(id) {
+  if (st.config.states.length < 2) { stStatus("Keep at least one state."); return; }
+  st.config.states = st.config.states.filter((x) => x.id !== id);
+  for (const x of st.config.states) x.transitions = x.transitions.filter((t) => t.to !== id);
+  if (st.config.default === id) st.config.default = st.config.states[0].id;
+  st.selected = st.config.default;
+  markStatesDirty();
+  renderStates();
+}
+
+async function forceState(id) {
+  if (st.dirty) { stStatus("Save first, so Ifa has these states."); return; }
+  try { st.live = (await api("/api/states/force", { state: id })).live; renderLive(); stStatus(st.live ? `Moved to ${id}` : "Ifa isn't running"); }
+  catch (e) { stStatus(e.message); }
+}
+
+async function tryAction(stateId, actionId) {
+  if (st.dirty) { stStatus("Save first, so Ifa has these actions."); return; }
+  try { st.live = (await api("/api/states/force", { state: stateId, do: actionId })).live; renderLive(); stStatus(st.live ? `Tried ${actionId}` : "Ifa isn't running"); }
+  catch (e) { stStatus(e.message); }
+}
+
+async function saveStates() {
+  $("st-save").disabled = true;
+  try {
+    const data = await api("/api/states", { config: st.config });
+    st.config = data.config;
+    st.live = data.live;
+    st.dirty = false;
+    if (!stCurrent()) st.selected = st.config.default;
+    stStatus("Saved. Ifa uses it from her next reply.");
+    renderStates();
+  } catch (e) {
+    $("st-save").disabled = false;
+    stStatus(`Couldn't save: ${e.message}`);
   }
 }
 // endregion
@@ -1133,6 +1327,9 @@ $("tab-transcripts").addEventListener("click", () => showView("transcripts"));
 $("tab-avatar").addEventListener("click", () => showView("avatar"));
 $("tab-animations").addEventListener("click", () => showView("animations"));
 $("tab-wardrobe").addEventListener("click", () => showView("wardrobe"));
+$("tab-states").addEventListener("click", () => showView("states"));
+$("st-save").addEventListener("click", saveStates);
+$("st-refresh").addEventListener("click", refreshLive);
 $("wd-save").addEventListener("click", saveWardrobe);
 $("wd-refresh").addEventListener("click", () => loadWardrobe().then(() => wdStatus("Refreshed")).catch((e) => wdStatus(e.message)));
 $("wd-model").addEventListener("change", () => {
@@ -1162,6 +1359,7 @@ if (location.hash === "#transcripts") showView("transcripts");
 if (location.hash === "#avatar") showView("avatar");
 if (location.hash === "#animations") showView("animations");
 if (location.hash === "#wardrobe") showView("wardrobe");
+if (location.hash === "#states") showView("states");
 // endregion
 
 loadSettings().then(() => Promise.all([loadChecks(), loadSetup(), loadApps(), loadPrompts(), loadMemories()])).catch((e) => banner("Couldn't load settings: " + e.message, "error"));

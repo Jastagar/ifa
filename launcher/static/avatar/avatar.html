@@ -69,6 +69,7 @@ function streamBridge() {
     bands: () => (state.bands ? state.bands.join(',') : ''),
     subtitle: () => state.subtitle,
     emotion: () => state.emotion || 'neutral',
+    action: () => state.action || null,
     log: (t) => console.log('[avatar]', t),
   };
 }
@@ -433,9 +434,10 @@ function pickClip(slot) {
   return clip;
 }
 
-function startClip(clip, slot, fade) {
+function startClip(clip, slot, fade, loop = THREE.LoopRepeat, clamp = false) {
   const next = mixer.clipAction(clip);
-  next.setLoop(THREE.LoopRepeat, Infinity);
+  next.setLoop(loop, loop === THREE.LoopRepeat ? Infinity : 1);
+  next.clampWhenFinished = clamp;
   if (currentAction && currentAction !== next) currentAction.fadeOut(fade);
   next.reset().fadeIn(fade).play();
   currentAction = next;
@@ -461,7 +463,7 @@ function hasClips(slot) {
 }
 
 function wantedSlot(phase) {
-  if (previewing) return currentSlot;
+  if (previewing || activeAction) return currentSlot;
   if (phase === 'SPEAKING') {
     const emotion = (bridge.emotion && bridge.emotion()) || 'neutral';
     if (emotion !== 'neutral' && hasClips(emotion)) return emotion;
@@ -507,6 +509,53 @@ function updateSlotExpression(dt, speaking) {
     slotExpression.set(name, next);
     setExpression(name, next);
   }
+}
+
+// === Actions from the state machine ([do: dance] and friends) ===
+// The PC decides, the page plays. A one-shot plays once and returns to what she was doing; a loop repeats until the PC ends
+// it (a state change, or another action); a hold plays once and stays in its last pose (sitting down).
+// The phone passes the action as JSON text, the browser as an object.
+let activeAction = null;
+let lastActionSeq = null;
+let rawAction = null;
+let parsedAction = null;
+
+function readAction() {
+  const raw = bridge.action ? bridge.action() : null;
+  if (raw !== rawAction) {
+    rawAction = raw;
+    try { parsedAction = typeof raw === 'string' ? (raw ? JSON.parse(raw) : null) : raw; } catch (e) { parsedAction = null; }
+  }
+  return parsedAction;
+}
+
+function updateAction() {
+  if (!slotsReady) return;
+  const event = readAction();
+  if (!event || event.id == null) {
+    if (activeAction && activeAction.kind !== 'once') endAction(); // ended on the PC: a state change, or another action
+    return;
+  }
+  if (event.seq === lastActionSeq) return;
+  lastActionSeq = event.seq;
+  startAction(event);
+}
+
+async function startAction(event) {
+  if (!event.clip) { bridge.log(`Action "${event.id}" has no animation: map one in the launcher's States tab`); return; }
+  const clip = await loadMappedClip(event.clip);
+  if (!clip || event.seq !== lastActionSeq) return; // couldn't load, or a newer action arrived meanwhile
+  activeAction = event;
+  startClip(clip, '__action__', SLOT_FADE, event.kind === 'loop' ? THREE.LoopRepeat : THREE.LoopOnce, event.kind === 'hold');
+}
+
+function endAction() {
+  activeAction = null;
+  currentSlot = null; // the next frame picks what she should be doing now
+}
+
+function onActionFinished(event) {
+  if (activeAction && activeAction.kind === 'once' && event.action === currentAction) endAction();
 }
 
 // --- the launcher's Animations tab embeds this page and talks to it ---
@@ -724,6 +773,7 @@ renderer.setAnimationLoop(() => {
   if (vrm && mixer) {
     const phase = bridge.phase();
     const speaking = phase === 'SPEAKING';
+    updateAction();
     updateSlot(phase);
     mixer.update(dt);
     // The idle animations move her hips around the floor; keep her where she stands (height still moves).
@@ -819,6 +869,7 @@ loadModel(modelFile).catch((e) => {
   expressionNames = new Set((vrm.expressionManager?.expressions || []).map((e) => e.expressionName));
   if (vrm.lookAt) vrm.lookAt.target = gaze;
   mixer = new THREE.AnimationMixer(vrm.scene);
+  mixer.addEventListener('finished', onActionFinished);
 
   await loadSlots(await fetchMap());
   slotsReady = true;

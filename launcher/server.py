@@ -8,12 +8,14 @@ import sys
 import threading
 import time
 import traceback
+import urllib.request
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from ifa.core import states as character_states
 from ifa.services import custom_apps, memory_store, prompts
 from ifa.skills.enums import App
 from launcher import avatar_assets, avatar_map, avatar_wardrobe, env_file
@@ -233,6 +235,39 @@ class Launcher:
                                                          "IFA_AVATAR_PORT": str(AVATAR_PORT)})
         return self.agent.status()
 
+    def states(self) -> dict:
+        """The character states for the States tab: the config (yours, or the example), the clips to choose from, and
+        where she is right now if Ifa is running."""
+        config = character_states.load_config() or {"default": "", "states": []}
+        files = [f["name"] for f in avatar_map.list_files() if f["playable"]]
+        return {"config": config, "custom": character_states.CONFIG_FILE.is_file(), "moods": list(character_states.moods.MOODS),
+                "kinds": list(character_states.KINDS), "files": files, "live": self._ifa_state()}
+
+    def save_states(self, body: dict) -> dict:
+        character_states.save_config(body.get("config"))
+        self._ifa_state({"reload": True})
+        return self.states()
+
+    def force_state(self, body: dict) -> dict:
+        """Put her in a state, and optionally have her do one of its actions, to try them from the launcher."""
+        if isinstance(body.get("state"), str):
+            self._ifa_state({"state": body["state"]})
+        if isinstance(body.get("do"), str):
+            self._ifa_state({"do": body["do"]})
+        return {"live": self._ifa_state()}
+
+    def _ifa_state(self, payload: dict | None = None) -> dict | None:
+        """Ask the running Ifa (its avatar server) for her state, or send it a change. None when she isn't running."""
+        url = f"http://127.0.0.1:{AVATAR_PORT}/state?key={self.avatar_key}"
+        request = urllib.request.Request(
+            url, data=None if payload is None else json.dumps(payload).encode(), method="GET" if payload is None else "POST",
+            headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=1.5) as response:
+                return json.loads(response.read())
+        except (OSError, ValueError):
+            return None
+
     def avatar(self) -> dict:
         ready = avatar_assets.ready()
         if not ready:
@@ -358,6 +393,8 @@ def make_handler(launcher: Launcher, token: str, port: int, lan_key: str | None 
                 self._json(HTTPStatus.OK, avatar_map.state())
             elif url.path == "/api/avatar/wardrobe":
                 self._json(HTTPStatus.OK, avatar_wardrobe.state())
+            elif url.path == "/api/states":
+                self._json(HTTPStatus.OK, launcher.states())
             elif url.path.startswith("/avatar/"):
                 self._avatar_file(url.path[len("/avatar/"):])
             elif url.path == "/api/logs/report":
@@ -402,6 +439,10 @@ def make_handler(launcher: Launcher, token: str, port: int, lan_key: str | None 
                     self._json(HTTPStatus.OK, avatar_map.save(body))
                 elif path == "/api/avatar/wardrobe":
                     self._json(HTTPStatus.OK, avatar_wardrobe.save(body))
+                elif path == "/api/states":
+                    self._json(HTTPStatus.OK, launcher.save_states(body))
+                elif path == "/api/states/force":
+                    self._json(HTTPStatus.OK, launcher.force_state(body))
                 elif path == "/api/setup/run":
                     self._json(HTTPStatus.OK, launcher.run_setup(body))
                 elif path == "/api/logs/share":

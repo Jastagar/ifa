@@ -27,6 +27,7 @@ SMOOTHING = 0.8  # like a browser AnalyserNode, which Aikeya's lip-sync was tune
 MIN_DB, MAX_DB = -100.0, -30.0
 TICK_SEC = 0.02
 PHONE_DELAY_SEC = 0.3  # the phone buffers a little before it starts playing
+ONCE_ACTION_SEC = 4.0  # a one-shot action stays in the snapshot this long, so a page that reconnects doesn't replay it late
 
 
 def speech_bands(audio: np.ndarray, sample_rate: int) -> np.ndarray:
@@ -68,6 +69,19 @@ class Presence:
         self._clips: list[_Clip] = []
         self._subtitle = ""
         self._emotion = NEUTRAL
+        self._state = ""
+        self._action: dict | None = None
+        self._action_seq = 0
+
+    def set_state(self, state: str) -> None:
+        with self._lock:
+            self._state = state
+
+    def set_action(self, action: dict | None) -> None:
+        """An action from the state machine ({id, clip, kind}) for the avatar to play, or None to end it."""
+        with self._lock:
+            self._action_seq += 1
+            self._action = {**action, "seq": self._action_seq, "at": time.monotonic()} if action else None
 
     def set_emotion(self, emotion: str) -> None:
         with self._lock:
@@ -98,8 +112,13 @@ class Presence:
             bands = None
             if clip is not None:
                 bands = [round(float(v), 3) for v in clip.bands[int((now - clip.start) / TICK_SEC)]]
+            action = self._action
+            if action and action["kind"] == "once" and now - action["at"] > ONCE_ACTION_SEC:
+                action = None
             return {
                 "phase": SPEAKING if speaking else self._phase,
+                "state": self._state,
+                "action": {k: action[k] for k in ("id", "clip", "kind", "seq")} if action else None,
                 "bands": bands,
                 "subtitle": self._subtitle if speaking else "",
                 "emotion": self._emotion if speaking else NEUTRAL,
@@ -144,6 +163,9 @@ def _serve(key: str, port: int) -> None:
     asyncio.set_event_loop(loop)
     app = web.Application()
     app.router.add_get("/avatar", avatar)
+    from ifa.core import states  # here, not at the top: states imports this module
+
+    states.add_routes(app, key)
     runner = web.AppRunner(app, access_log=None)
     try:
         loop.run_until_complete(runner.setup())

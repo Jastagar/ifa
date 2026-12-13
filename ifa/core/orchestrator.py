@@ -9,7 +9,7 @@ from ifa.core.agent_stream import (
     MODEL,
     agent_turn_stream,
 )
-from ifa.core import moods
+from ifa.core import moods, states
 from ifa.core.context import AgentContext
 from ifa.core.dismiss import is_dismissal
 from ifa.core.memory import Memory
@@ -58,13 +58,15 @@ def run_turn(
     executor: ThreadPoolExecutor,
     filler_delay: float = FILLER_DELAY_SEC,
     on_mood=None,
+    on_event=None,
 ) -> latency.TurnTimer:
     timer = latency.claim_or_begin("text")
     PRESENCE.set_phase(THINKING)
-    PRESENCE.set_emotion(NEUTRAL)  # a new reply starts in a plain mood unless it tags another
+    baseline = states.MACHINE.baseline_mood()  # her state's mood, or plain; a reply tags another if it wants
+    PRESENCE.set_emotion(baseline)
     if on_mood:
-        on_mood(NEUTRAL)
-    mood_now = voiced_mood = NEUTRAL
+        on_mood(baseline)
+    mood_now = voiced_mood = baseline
     answer_started = threading.Event()
     filler_played = False
     speech_order = threading.Lock()
@@ -89,7 +91,16 @@ def run_turn(
         with speech_order:
             timer.mark("first_sentence")
             answer_started.set()
-            # The model's mood tags set how the avatar acts; they are never spoken or shown.
+            # [go: state] and [do: action] tags drive the state machine; mood tags set how the avatar acts.
+            # None of them is ever spoken or shown.
+            for kind, ident in moods.directives(sentence):
+                for event in states.MACHINE.apply(kind, ident):
+                    if on_event:
+                        on_event(event)
+                    if event["type"] == "state" and states.MACHINE.baseline_mood() != NEUTRAL:
+                        mood_now = states.MACHINE.baseline_mood()
+                        if on_mood:
+                            on_mood(mood_now)
             for mood, words in moods.split(sentence):
                 if mood:
                     mood_now = mood
@@ -138,6 +149,7 @@ def run_phone_turn(
         timer = run_turn(
             user_input, ctx, memory, on_sentence, fillers, executor,
             on_mood=lambda mood: phone.send_json({"type": "mood", "mood": mood}),
+            on_event=lambda event: phone.send_json(event) if event["type"] == "action" else None,
         )
     except Exception as exc:
         print(f"[phone] turn failed: {exc}")
@@ -308,6 +320,7 @@ def run() -> None:
     if os.environ.get("IFA_API_ENABLED", "1").lower() not in {"0", "false", "no", "off"}:
         start_activation_server(notifications)
     start_avatar_server()
+    states.MACHINE.publish()
 
     turns: queue.Queue = queue.Queue()
 

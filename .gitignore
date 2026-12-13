@@ -44,3 +44,7 @@ google_credentials.json
 
 # Clips from scripts/try_voice.py
 /voice_try/
+
+# Your character states and where she is in them (states.example.json is the starting point)
+/states.json
+/ifa_state.json

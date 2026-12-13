@@ -31,6 +31,8 @@ MOOD_SOUND = {"sad": "sigh", "tired": "sigh", "annoyed": "sigh", "happy": "chuck
 MOOD_SOUND_CHANCE = 0.35
 
 TAG = re.compile(r"\[(clear throat|[A-Za-z]{2,16})\]", re.IGNORECASE)
+# [go: playful] changes her state, [do: dance] performs an action (see ifa/core/states.py). Never spoken or shown.
+DIRECTIVE = re.compile(r"\[\s*(go|do)\s*:\s*([A-Za-z][A-Za-z0-9_]{0,23})\s*\]", re.IGNORECASE)
 _KNOWN_FOR_DISPLAY = re.compile(r"\[(?:" + "|".join(re.escape(t) for t in SOUNDS + STYLES) + r")\]", re.IGNORECASE)
 
 
@@ -57,7 +59,7 @@ def split(text: str) -> list[tuple[str | None, str]]:
     `mood` is None when nothing changed (text before any mood tag, or after a tag that isn't a mood). A mood tag
     with no words after it gives (mood, "") so the change still counts. Unknown tags are dropped.
     """
-    pieces = TAG.split(text)  # text, tag, text, tag, text ...
+    pieces = TAG.split(DIRECTIVE.sub(" ", text))  # text, tag, text, tag, text ...
     segments: list[list] = [[None, pieces[0]]]
     for tag, words in zip(pieces[1::2], pieces[2::2]):
         name = " ".join(tag.lower().split())
@@ -71,9 +73,14 @@ def split(text: str) -> list[tuple[str | None, str]]:
     return [(mood, words) for mood, words in result if mood or words]
 
 
+def directives(text: str) -> list[tuple[str, str]]:
+    """The [go: x] and [do: x] tags in `text`, in order, as [("go" | "do", "x")]."""
+    return [(kind.lower(), ident.lower()) for kind, ident in DIRECTIVE.findall(text)]
+
+
 def display(text: str) -> str:
-    """`text` as it should be shown: without sound or style tags."""
-    return " ".join(_KNOWN_FOR_DISPLAY.sub("", text).split())
+    """`text` as it should be shown: without sound, style or state tags."""
+    return " ".join(_KNOWN_FOR_DISPLAY.sub("", DIRECTIVE.sub("", text)).split())
 
 
 def plain(text: str) -> str:

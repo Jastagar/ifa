@@ -5,7 +5,7 @@ import uuid
 import httpx
 
 from ifa.config.settings import OLLAMA_MODEL
-from ifa.core import moods
+from ifa.core import moods, states
 from ifa.core.context import AgentContext
 from ifa.core.memory import Memory, tool_step
 from ifa.core.personality import tool_framing
@@ -149,7 +149,8 @@ def _build_messages(user_text: str, ctx: AgentContext, memory: Memory, nonce: st
     return [
         {"role": "system", "content": _build_system_prompt(nonce, ctx.db_path)},
         *memory.recent(),
-        {"role": "user", "content": _date_note() + _notification_hint(ctx) + _intent_hint(user_text, memory) + user_text},
+        {"role": "user", "content": _date_note() + _notification_hint(ctx) + _intent_hint(user_text, memory)
+                                     + states.MACHINE.block() + user_text},
     ]
 
 
