@@ -909,7 +909,7 @@ function renderAnimations() {
   box.replaceChildren();
   for (const group of ["state", "mood"]) {
     box.append(el("div", { class: "anim-group" }, group === "state" ? "What she's doing" : "Mood while she speaks"));
-    if (group === "mood") box.append(el("p", { class: "anim-muted" }, "Ifa doesn't choose a mood yet, so these only play when previewed. They'll be used once she tags her replies."));
+    if (group === "mood") box.append(el("p", { class: "anim-muted" }, "Ifa tags each reply with a mood. Even with no animations here, her face and posture change to match; add animations to have her play them while she speaks in that mood."));
     for (const slot of anim.slots.filter((s) => s.group === group)) box.append(slotCard(slot, playable));
   }
   $("anim-save").disabled = !anim.dirty;

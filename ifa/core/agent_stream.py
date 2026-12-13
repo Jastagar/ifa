@@ -5,6 +5,7 @@ import uuid
 import httpx
 
 from ifa.config.settings import OLLAMA_MODEL
+from ifa.core import moods
 from ifa.core.context import AgentContext
 from ifa.core.memory import Memory, tool_step
 from ifa.core.personality import tool_framing
@@ -27,7 +28,7 @@ SPEECH_BATCH_CHARS = 220
 
 
 def _build_system_prompt(nonce: str, db_path: str | None = None) -> str:
-    parts = [prompts.get("persona"), tool_framing(nonce), VibeManager.get_system_based_on_vibe()]
+    parts = [prompts.get("persona"), moods.framing(), tool_framing(nonce), VibeManager.get_system_based_on_vibe()]
     memory = memory_store.prompt_context(db_path) if db_path else ""
     if memory:
         parts.append(memory)
@@ -198,12 +199,13 @@ def _stream_assistant_message(
         sentence_buffer += content
         completed, sentence_buffer = take_complete(sentence_buffer)
         for sentence in completed:
-            if is_hinglish(sentence, allowed):
+            words = moods.plain(sentence)
+            if is_hinglish(words, allowed):
                 hinglish = True
                 break
             if not first_checked:
                 first_checked = True
-                if ACTION_CLAIM.search(sentence):
+                if ACTION_CLAIM.search(words):
                     claimed = True
                     break
             speech_parts.append(sentence)
@@ -214,9 +216,9 @@ def _stream_assistant_message(
                 _flush_speech_batch(speech_parts, on_sentence)
 
     tail = sentence_buffer.strip()
-    if tail and not fabricated and not leaked and not claimed and is_hinglish(tail, allowed):
+    if tail and not fabricated and not leaked and not claimed and is_hinglish(moods.plain(tail), allowed):
         hinglish = True
-    if tail and not first_checked and ACTION_CLAIM.search(tail):
+    if tail and not first_checked and ACTION_CLAIM.search(moods.plain(tail)):
         claimed = True
     if tail and not fabricated and not leaked and not claimed and not hinglish:
         speech_parts.append(tail)

@@ -9,6 +9,7 @@ from ifa.core.agent_stream import (
     MODEL,
     agent_turn_stream,
 )
+from ifa.core import moods
 from ifa.core.context import AgentContext
 from ifa.core.dismiss import is_dismissal
 from ifa.core.memory import Memory
@@ -27,7 +28,7 @@ from ifa.services.ollama_client import chat, check_health
 from ifa.services.tts_service import TTSService
 from ifa.services.activation_server import start_activation_server
 from ifa.services.phone_server import PhoneTTS, start_phone_server
-from ifa.services.presence import IDLE, PRESENCE, THINKING, start_avatar_server
+from ifa.services.presence import IDLE, NEUTRAL, PRESENCE, THINKING, start_avatar_server
 from ifa.tools import register_all
 from ifa.tools.n8n import N8nConfigError, load_n8n_config
 from ifa.voice.input import VoiceInput, init_input
@@ -56,9 +57,13 @@ def run_turn(
     fillers: Fillers,
     executor: ThreadPoolExecutor,
     filler_delay: float = FILLER_DELAY_SEC,
+    on_mood=None,
 ) -> latency.TurnTimer:
     timer = latency.claim_or_begin("text")
     PRESENCE.set_phase(THINKING)
+    PRESENCE.set_emotion(NEUTRAL)  # a new reply starts in a plain mood unless it tags another
+    if on_mood:
+        on_mood(NEUTRAL)
     answer_started = threading.Event()
     filler_played = False
     speech_order = threading.Lock()
@@ -82,8 +87,15 @@ def run_turn(
         with speech_order:
             timer.mark("first_sentence")
             answer_started.set()
-            PRESENCE.subtitle(sentence)
-            on_sentence(sentence)
+            # The model's mood tags set how the avatar acts; they are never spoken or shown.
+            for mood, words in moods.split(sentence):
+                if mood:
+                    PRESENCE.set_emotion(mood)
+                    if on_mood:
+                        on_mood(mood)
+                if words:
+                    PRESENCE.subtitle(words)
+                    on_sentence(words)
 
     agent_future = executor.submit(
         agent_turn_stream, user_input, ctx, memory, on_answer_sentence, play_filler
@@ -117,7 +129,10 @@ def run_phone_turn(
     pc_tts = ctx.tts
     ctx.tts = phone_tts
     try:
-        timer = run_turn(user_input, ctx, memory, on_sentence, fillers, executor)
+        timer = run_turn(
+            user_input, ctx, memory, on_sentence, fillers, executor,
+            on_mood=lambda mood: phone.send_json({"type": "mood", "mood": mood}),
+        )
     except Exception as exc:
         print(f"[phone] turn failed: {exc}")
         phone.send_json({"type": "error", "message": "Ifa hit an error on that one."})

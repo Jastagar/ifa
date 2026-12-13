@@ -93,6 +93,10 @@ const ANIM_DIR = ASSETS + 'animations/';
 const DEFAULT_MAP = { slots: {
   idle: { clips: ['idle.vrma', 'idle_2.vrma', 'idle_3.vrma', 'idle_4.vrma', 'idle_5.vrma'] },
   talking: { clips: ['talking.vrma'] },
+  // Moods have no clips by default; they change her face and posture, and play clips if you map some.
+  happy: { clips: [], expression: 'happy' }, excited: { clips: [], expression: 'happy' }, sad: { clips: [], expression: 'sad' },
+  annoyed: { clips: [], expression: 'angry' }, angry: { clips: [], expression: 'angry' },
+  curious: { clips: [], expression: 'surprised' }, tired: { clips: [], expression: 'relaxed' },
 } };
 const ASLEEP = new Set(['STOPPED', 'SEARCHING', 'CONNECTING']);
 
@@ -373,6 +377,8 @@ function loadBvhClip(url, name) {
 // talking, listening and thinking to idle.
 const SLOT_FADE = 0.35;
 const SLOT_EXPRESSION = 0.6;
+// While her mouth is moving, faces are held lighter so they don't fight the mouth shapes (SillyTavern's VRM extension does the same).
+const SLOT_EXPRESSION_SPEAKING = 0.35;
 // Driven by lip-sync and blinking; a slot's expression must not fight them.
 const RESERVED = new Set(['aa', 'ih', 'ou', 'ee', 'oh', 'blink', 'blinkLeft', 'blinkRight', 'lookUp', 'lookDown', 'lookLeft', 'lookRight']);
 let animationMap = DEFAULT_MAP;
@@ -480,12 +486,22 @@ function updateSlot(phase) {
 }
 
 // The active slot's face expression, eased in and out. Set before blinking and lip-sync, which win.
-function updateSlotExpression(dt) {
-  const active = animationMap.slots?.[currentSlot]?.expression || '';
+function currentMood(speaking) {
+  return (speaking && bridge.emotion && bridge.emotion()) || 'neutral';
+}
+
+// The mood's face while she speaks in one; otherwise the face of whatever slot is playing.
+function activeExpression(speaking) {
+  const mood = currentMood(speaking);
+  return (mood !== 'neutral' && animationMap.slots?.[mood]?.expression) || animationMap.slots?.[currentSlot]?.expression || '';
+}
+
+function updateSlotExpression(dt, speaking) {
+  const active = activeExpression(speaking);
   if (active && !RESERVED.has(active) && !slotExpression.has(active)) slotExpression.set(active, 0);
   const k = 1 - Math.exp(-5 * dt);
   for (const [name, weight] of slotExpression) {
-    const target = name === active ? SLOT_EXPRESSION : 0;
+    const target = name === active ? (speaking ? SLOT_EXPRESSION_SPEAKING : SLOT_EXPRESSION) : 0;
     const next = weight + (target - weight) * k;
     if (!target && next < 0.005) { slotExpression.delete(name); setExpression(name, 0); continue; }
     slotExpression.set(name, next);
@@ -665,11 +681,19 @@ let saccade = { x: 0, y: 0 }, nextSaccade = 1;
 const headOffset = new THREE.Quaternion();
 const euler = new THREE.Euler();
 
+// How her head sits while she speaks in a mood (radians; positive nodX looks down).
+const MOOD_POSTURE = {
+  happy: { tiltZ: 0.08, nodX: -0.03 }, excited: { tiltZ: 0.05, nodX: -0.06 }, sad: { nodX: 0.18, tiltZ: 0.05 },
+  annoyed: { turnY: 0.12, nodX: -0.02 }, angry: { nodX: -0.06, tiltZ: -0.03 },
+  curious: { tiltZ: 0.14, glanceY: 0.1 }, tired: { nodX: 0.22, tiltZ: 0.04 },
+};
+
 function updateMood(phase, dt) {
   let tiltZ = 0, turnY = 0, nodX = 0, glanceX = 0, glanceY = 0;
   if (phase === 'LISTENING') { tiltZ = 0.1; nodX = 0.05; }
   else if (phase === 'THINKING') { turnY = 0.15; nodX = -0.08; glanceX = 0.35; glanceY = 0.3; }
   else if (ASLEEP.has(phase)) { nodX = 0.2; tiltZ = 0.06; }
+  else if (phase === 'SPEAKING' && MOOD_POSTURE[currentMood(true)]) ({ tiltZ = 0, turnY = 0, nodX = 0, glanceX = 0, glanceY = 0 } = MOOD_POSTURE[currentMood(true)]);
   const k = 1 - Math.exp(-4 * dt);
   mood.tiltZ += (tiltZ - mood.tiltZ) * k;
   mood.turnY += (turnY - mood.turnY) * k;
@@ -707,7 +731,7 @@ renderer.setAnimationLoop(() => {
     if (hips && hipsRest) { hips.position.x = hipsRest.x; hips.position.z = hipsRest.z; }
     if (flip) stepFlip(performance.now());
     updateMood(phase, dt);
-    updateSlotExpression(dt);
+    updateSlotExpression(dt, speaking);
     updateMouth(speaking);
     setExpression('blink', Math.max(blinkValue(dt), mood.sleepy * 0.75));
     setExpression('relaxed', Math.max(phase === 'IDLE' ? 0.25 : 0, slotExpression.get('relaxed') || 0));

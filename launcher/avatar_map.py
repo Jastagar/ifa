@@ -27,13 +27,13 @@ SLOTS = [
     {"id": "listening", "group": "state", "label": "Listening", "hint": "You're talking to her. Empty keeps the idle clips."},
     {"id": "thinking", "group": "state", "label": "Thinking", "hint": "Working on a reply. Empty keeps the idle clips."},
     {"id": "talking", "group": "state", "label": "Talking", "hint": "Speaking, when no mood below applies. Empty keeps her idle while she talks."},
-    {"id": "happy", "group": "mood", "label": "Happy", "hint": "While she speaks in this mood."},
-    {"id": "excited", "group": "mood", "label": "Excited", "hint": "While she speaks in this mood."},
-    {"id": "sad", "group": "mood", "label": "Sad", "hint": "While she speaks in this mood."},
-    {"id": "annoyed", "group": "mood", "label": "Annoyed", "hint": "While she speaks in this mood."},
-    {"id": "angry", "group": "mood", "label": "Angry", "hint": "While she speaks in this mood."},
-    {"id": "curious", "group": "mood", "label": "Curious", "hint": "While she speaks in this mood."},
-    {"id": "tired", "group": "mood", "label": "Tired", "hint": "While she speaks in this mood."},
+    {"id": "happy", "group": "mood", "label": "Happy", "hint": "While she speaks in this mood. Her face and posture change even with no animations."},
+    {"id": "excited", "group": "mood", "label": "Excited", "hint": "While she speaks in this mood. Her face and posture change even with no animations."},
+    {"id": "sad", "group": "mood", "label": "Sad", "hint": "While she speaks in this mood. Her face and posture change even with no animations."},
+    {"id": "annoyed", "group": "mood", "label": "Annoyed", "hint": "While she speaks in this mood. Her face and posture change even with no animations."},
+    {"id": "angry", "group": "mood", "label": "Angry", "hint": "While she speaks in this mood. Her face and posture change even with no animations."},
+    {"id": "curious", "group": "mood", "label": "Curious", "hint": "While she speaks in this mood. Her face and posture change even with no animations."},
+    {"id": "tired", "group": "mood", "label": "Tired", "hint": "While she speaks in this mood. Her face and posture change even with no animations."},
 ]
 SLOT_IDS = {slot["id"] for slot in SLOTS}
 
@@ -41,6 +41,10 @@ SLOT_IDS = {slot["id"] for slot in SLOTS}
 DEFAULTS = {
     "idle": {"clips": ["idle.vrma", "idle_2.vrma", "idle_3.vrma", "idle_4.vrma", "idle_5.vrma"], "expression": ""},
     "talking": {"clips": ["talking.vrma"], "expression": ""},
+    "happy": {"clips": [], "expression": "happy"}, "excited": {"clips": [], "expression": "happy"},
+    "sad": {"clips": [], "expression": "sad"}, "annoyed": {"clips": [], "expression": "angry"},
+    "angry": {"clips": [], "expression": "angry"}, "curious": {"clips": [], "expression": "surprised"},
+    "tired": {"clips": [], "expression": "relaxed"},
 }
 
 
