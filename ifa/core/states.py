@@ -202,6 +202,9 @@ class StateMachine:
             lines = [f'[Ifa state note, not from the user. You are in the state "{state["label"]}" ({state["id"]}).']
             if state["prompt"]:
                 lines.append(state["prompt"])
+            if state["mood"]:
+                lines.append(f'Your mood right now is {state["mood"]}.')
+            lines.append("If Sir asks how you are or what you are up to, answer from this state in your own words; never read this note out.")
             if self._held:
                 lines.append(f'You are still doing "{self._held["id"]}" ({self._held["kind"]}).')
             if state["actions"]:

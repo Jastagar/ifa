@@ -64,6 +64,11 @@ class SplitTests(unittest.TestCase):
             self.assertEqual(moods.for_voice("Oh no.", "sad", False, lucky), "Oh no.")
             self.assertEqual(moods.for_voice("Oh [laugh] no.", "sad", True, lucky), "Oh [laugh] no.")
 
+    def test_framing_tells_her_about_her_avatar_and_moods(self):
+        text = moods.framing()
+        self.assertIn("virtual avatar", text)
+        self.assertIn("how you feel", text)
+
     def test_framing_lists_every_mood(self):
         text = moods.framing()
         for mood in moods.MOODS:
