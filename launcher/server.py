@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlparse
 from ifa.core import states as character_states
 from ifa.services import custom_apps, memory_store, prompts
 from ifa.skills.enums import App
-from launcher import avatar_assets, avatar_map, avatar_wardrobe, env_file
+from launcher import avatar_assets, avatar_clips, avatar_wardrobe, env_file
 from launcher.agent_process import AgentProcess, LogBuffer
 from launcher.setup_steps import SetupRunner, display, plan
 from launcher.settings_schema import BY_KEY, GROUPS, SETTINGS, normalize
@@ -239,8 +239,9 @@ class Launcher:
         """The character states for the States tab: the config (yours, or the example), the clips to choose from, and
         where she is right now if Ifa is running."""
         config = character_states.load_config() or {"default": "", "states": []}
-        files = [f["name"] for f in avatar_map.list_files() if f["playable"]]
-        return {"config": config, "custom": character_states.CONFIG_FILE.is_file(), "moods": list(character_states.moods.MOODS),
+        files = [f["name"] for f in avatar_clips.list_files() if f["playable"]]
+        outfits = [{"id": o["id"], "label": o["label"] or o["id"]} for o in avatar_wardrobe.load()["outfits"]]
+        return {"config": config, "custom": character_states.CONFIG_FILE.is_file(), "moods": list(character_states.moods.MOODS), "outfits": outfits,
                 "kinds": list(character_states.KINDS), "files": files, "live": self._ifa_state()}
 
     def save_states(self, body: dict) -> dict:
@@ -389,8 +390,6 @@ def make_handler(launcher: Launcher, token: str, port: int, lan_key: str | None 
                     self._json(HTTPStatus.NOT_FOUND, {"error": f"no audio: {exc}"})
             elif url.path == "/api/avatar":
                 self._json(HTTPStatus.OK, launcher.avatar())
-            elif url.path == "/api/avatar/animations":
-                self._json(HTTPStatus.OK, avatar_map.state())
             elif url.path == "/api/avatar/wardrobe":
                 self._json(HTTPStatus.OK, avatar_wardrobe.state())
             elif url.path == "/api/states":
@@ -435,8 +434,6 @@ def make_handler(launcher: Launcher, token: str, port: int, lan_key: str | None 
                     self._json(HTTPStatus.OK, launcher.save_prompts(body))
                 elif path == "/api/memory":
                     self._json(HTTPStatus.OK, launcher.save_memories(body))
-                elif path == "/api/avatar/animations":
-                    self._json(HTTPStatus.OK, avatar_map.save(body))
                 elif path == "/api/avatar/wardrobe":
                     self._json(HTTPStatus.OK, avatar_wardrobe.save(body))
                 elif path == "/api/states":

@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from ifa.core import moods, states
 
@@ -84,6 +85,62 @@ class ValidateTests(unittest.TestCase):
         ):
             with self.assertRaises(ValueError, msg=bad):
                 states.validate(bad)
+
+
+class StateAnimationsAndOutfitsTests(unittest.TestCase):
+    def setUp(self):
+        import json
+        from ifa.core import wardrobe
+
+        self.tmp = Path(tempfile.mkdtemp(prefix="ifa_outfits_test_"))
+        (self.tmp / "models").mkdir()
+        for name in ("casual.vrm", "dress.vrm"):
+            (self.tmp / "models" / name).write_bytes(b"x")
+        (self.tmp / "wardrobe.json").write_text(json.dumps({"outfits": [
+            {"id": "party", "label": "Party", "model": "dress.vrm", "when": "parties"},
+            {"id": "ghost", "label": "Ghost", "model": "missing.vrm", "when": "x"}]}))
+        self.patches = [mock.patch.object(wardrobe, "WARDROBE_FILE", self.tmp / "wardrobe.json"),
+                        mock.patch.object(wardrobe, "MODELS_DIR", self.tmp / "models")]
+        for patch in self.patches:
+            patch.start()
+        self.addCleanup(lambda: [patch.stop() for patch in self.patches])
+        config = {"default": "calm", "states": [
+            {"id": "calm", "label": "Calm", "transitions": [{"to": "party", "when": "party time"}]},
+            {"id": "party", "label": "Party", "outfit": "party", "animations": {"idle": ["bounce.vrma"], "talking": ["hands.vrma"]},
+             "transitions": [{"to": "calm", "when": "over"}]}]}
+        self.m = machine(self.tmp, config)
+
+    def test_outfits_without_a_model_file_are_not_offered(self):
+        from ifa.core import wardrobe
+        self.assertEqual([o["id"] for o in wardrobe.load_outfits()], ["party"])
+        self.assertIn("[wear: party]", self.m.block())
+        self.assertNotIn("ghost", self.m.block())
+
+    def test_wear_names_the_model_and_is_refused_for_unknown_or_current_outfits(self):
+        event = self.m.apply("wear", "party")[0]
+        self.assertEqual(event, {"type": "outfit", "id": "party", "model": "dress.vrm"})
+        self.assertEqual(self.m.apply("wear", "party"), [])
+        self.assertEqual(self.m.apply("wear", "nope"), [])
+
+    def test_entering_a_state_puts_on_its_outfit_and_sends_its_animations(self):
+        events = self.m.apply("go", "party")
+        self.assertEqual([e["type"] for e in events], ["state", "action", "animations", "outfit"])
+        self.assertEqual(events[2]["idle"], ["bounce.vrma"])
+        self.assertEqual(self.m.snapshot()["outfit"], "party")
+
+    def test_the_outfit_survives_a_restart(self):
+        self.m.apply("wear", "party")
+        self.assertEqual(machine(self.tmp).outfit_event()["model"], "dress.vrm")
+
+    def test_turning_control_off_stops_wear_and_hides_the_note(self):
+        with mock.patch.dict("os.environ", {"IFA_WARDROBE_CONTROL": "0"}):
+            self.assertEqual(self.m.apply("wear", "party"), [])
+            self.assertNotIn("wardrobe note", self.m.block())
+
+    def test_bad_animation_sets_are_rejected(self):
+        for bad in ({"idle": ["../x.vrma"]}, {"talking": ["x.mp3"]}, [], {"idle": ["a.vrma"] * 11}):
+            with self.assertRaises(ValueError):
+                states.validate({"states": [{"id": "a", "animations": bad}]})
 
 
 if __name__ == "__main__":

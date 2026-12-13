@@ -66,6 +66,9 @@ def run_turn(
     PRESENCE.set_emotion(baseline)
     if on_mood:
         on_mood(baseline)
+    if on_event:
+        on_event(states.MACHINE.outfit_event())  # a phone that just joined learns what she is wearing
+        on_event(states.MACHINE.animations_event())  # and which animations she plays
     mood_now = voiced_mood = baseline
     answer_started = threading.Event()
     filler_played = False
@@ -149,7 +152,7 @@ def run_phone_turn(
         timer = run_turn(
             user_input, ctx, memory, on_sentence, fillers, executor,
             on_mood=lambda mood: phone.send_json({"type": "mood", "mood": mood}),
-            on_event=lambda event: phone.send_json(event) if event["type"] == "action" else None,
+            on_event=lambda event: phone.send_json(event) if event["type"] in ("action", "outfit", "animations") else None,
         )
     except Exception as exc:
         print(f"[phone] turn failed: {exc}")

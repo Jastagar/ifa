@@ -117,11 +117,11 @@ nav.groups a:hover { color: var(--text); }
 #avatar-view { position: relative; height: calc(100vh - 64px); }
 #avatar-view iframe { width: 100%; height: 100%; border: 0; display: block; }
 #avatar-view .note { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; text-align: center; color: var(--muted, #888); }
-#animations-view, #wardrobe-view { display: grid; grid-template-columns: minmax(260px, 38%) minmax(0, 1fr); gap: 16px; height: calc(100vh - 64px); padding: 12px 16px; }
-#anim-preview, #wd-preview { position: relative; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--input); }
-#anim-preview iframe, #wd-preview iframe { width: 100%; height: 100%; border: 0; display: block; }
-#anim-preview .note, #wd-preview .note { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; text-align: center; color: var(--muted); }
-#anim-panel, #wd-panel { overflow-y: auto; padding-right: 4px; min-width: 0; }
+#wardrobe-view { display: grid; grid-template-columns: minmax(260px, 38%) minmax(0, 1fr); gap: 16px; height: calc(100vh - 64px); padding: 12px 16px; }
+#wd-preview { position: relative; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--input); }
+#wd-preview iframe { width: 100%; height: 100%; border: 0; display: block; }
+#wd-preview .note { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; text-align: center; color: var(--muted); }
+#wd-panel { overflow-y: auto; padding-right: 4px; min-width: 0; }
 .anim-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
 .anim-muted { color: var(--muted); font-size: 12px; margin: 4px 0; }
 .anim-group { margin: 16px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
@@ -134,7 +134,7 @@ nav.groups a:hover { color: var(--text); }
 .anim-chip button { border: 0; background: transparent; padding: 0 6px; }
 .anim-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .anim-row select { width: auto; max-width: 100%; }
-@media (max-width: 900px) { #animations-view, #wardrobe-view { grid-template-columns: 1fr; height: auto; } #anim-preview, #wd-preview { height: 60vh; } }
+@media (max-width: 900px) { #wardrobe-view { grid-template-columns: 1fr; height: auto; } #wd-preview { height: 60vh; } }
 #states-view { display: block; padding: 12px 16px 40px; max-width: 1100px; margin: 0 auto; }
 .st-grid { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 16px; align-items: start; }
 .st-list { display: flex; flex-direction: column; gap: 6px; }
@@ -167,7 +167,6 @@ nav.groups a:hover { color: var(--text); }
     <button id="tab-control" class="small active" type="button">Control</button>
     <button id="tab-transcripts" class="small" type="button">Transcripts</button>
     <button id="tab-avatar" class="small" type="button">Avatar</button>
-    <button id="tab-animations" class="small" type="button">Animations</button>
     <button id="tab-wardrobe" class="small" type="button">Wardrobe</button>
     <button id="tab-states" class="small" type="button">States</button>
   </nav>
@@ -274,22 +273,6 @@ nav.groups a:hover { color: var(--text); }
 <div id="avatar-view" hidden>
   <p class="note" id="avatar-note">Loading…</p>
 </div>
-<div id="animations-view" hidden>
-  <div id="anim-preview"><p class="note" id="anim-note">Loading…</p></div>
-  <div id="anim-panel">
-    <div class="anim-tools">
-      <button id="anim-save" class="primary" type="button" disabled>Save</button>
-      <button id="anim-stop" class="small" type="button">Stop preview</button>
-      <button id="anim-refresh" class="small" type="button">Refresh files</button>
-      <span id="anim-status" class="anim-muted"></span>
-    </div>
-    <p id="anim-files" class="anim-muted"></p>
-    <p class="anim-muted">Put <code>.vrma</code> or <code>.bvh</code> files in <code>launcher/static/avatar/aikeya/animations/</code>, then press Refresh files.
-      Each state or mood below picks one of its animations at random. The phone app uses its own copy: after saving, copy
-      <code>aikeya/animation-map.json</code> into the app's <code>assets/avatar/aikeya/</code> and rebuild.</p>
-    <div id="anim-slots"></div>
-  </div>
-</div>
 <div id="wardrobe-view" hidden>
   <div id="wd-preview"><p class="note" id="wd-note">Loading…</p></div>
   <div id="wd-panel">
@@ -303,9 +286,15 @@ nav.groups a:hover { color: var(--text); }
       (from VRoid Studio, for example), keeping the same character, so every animation still fits. The phone app uses its own copy:
       after saving, copy the <code>.vrm</code> files into the app's <code>assets/avatar/aikeya/models/</code> and
       <code>aikeya/wardrobe.json</code> into <code>assets/avatar/aikeya/</code>, then rebuild.</p>
-    <div class="card anim-slot"><h3>Outfit</h3>
-      <p class="hint">Which model she wears. Changing it reloads the preview.</p>
-      <div class="anim-row"><select id="wd-model" aria-label="Outfit"></select></div></div>
+    <div class="card anim-slot"><h3>Default outfit</h3>
+      <p class="hint">The model she wears unless an outfit below is put on. Changing it reloads the preview.</p>
+      <div class="anim-row"><select id="wd-model" aria-label="Default outfit"></select></div></div>
+    <div class="card anim-slot"><h3>Outfits she can change into</h3>
+      <p class="hint">Name an outfit, pick its model, and say when it suits (for example "work calls and meetings" or "parties"). A state can
+        put one on, and Ifa can choose one herself when it fits, if <b>Let Ifa change outfits</b> is on in Settings. The phone needs these
+        model files bundled too.</p>
+      <div id="wd-outfits"></div>
+      <button id="wd-add-outfit" type="button" class="small">+ Add outfit</button></div>
     <div class="card anim-slot"><h3>Parts</h3>
       <p class="hint">Untick a piece of clothing to hide it. Only parts named …_CLOTH are listed, and only models that keep clothes as separate parts have any; clothes drawn into the body can't be hidden here.</p>
       <div id="wd-parts"></div></div>
@@ -320,7 +309,7 @@ nav.groups a:hover { color: var(--text); }
   <p class="anim-muted">A state changes what Ifa is told while she's in it, which actions she may do, and which other states she can move to.
     She switches by writing <code>[go: state]</code> or <code>[do: action]</code> in her reply (never spoken). Each exit's sentence is the
     condition she judges herself. Saved to <code>states.json</code> on this PC only; without it, <code>states.example.json</code> is used.
-    Actions play clips from <code>aikeya/animations/</code>; the phone needs those files bundled too.</p>
+    Idle and talking animations, and actions, use clips from <code>aikeya/animations/</code> (<code>.vrma</code> or <code>.bvh</code>); the phone needs those files bundled too.</p>
   <div class="st-grid">
     <div class="st-list" id="st-list"></div>
     <div id="st-editor"></div>
@@ -790,22 +779,19 @@ window.addEventListener("beforeunload", (ev) => {
 const tx = { items: [], status: "new", offset: 0, audio: null, urls: {} };
 
 function showView(name) {
-  const transcripts = name === "transcripts", avatar = name === "avatar", animations = name === "animations", wardrobe = name === "wardrobe", states = name === "states";
-  $("control-view").hidden = transcripts || avatar || animations || wardrobe || states;
+  const transcripts = name === "transcripts", avatar = name === "avatar", wardrobe = name === "wardrobe", states = name === "states";
+  $("control-view").hidden = transcripts || avatar || wardrobe || states;
   $("states-view").hidden = !states;
   $("tab-states").classList.toggle("active", states);
   $("wardrobe-view").hidden = !wardrobe;
   $("tab-wardrobe").classList.toggle("active", wardrobe);
   $("transcripts-view").hidden = !transcripts;
   $("avatar-view").hidden = !avatar;
-  $("animations-view").hidden = !animations;
-  $("tab-control").classList.toggle("active", !transcripts && !avatar && !animations && !wardrobe && !states);
+  $("tab-control").classList.toggle("active", !transcripts && !avatar && !wardrobe && !states);
   $("tab-transcripts").classList.toggle("active", transcripts);
   $("tab-avatar").classList.toggle("active", avatar);
-  $("tab-animations").classList.toggle("active", animations);
   if (transcripts && !tx.loaded) loadTranscripts();
   if (avatar) openAvatar(); else closeAvatar();
-  if (animations) openAnimations(); else closeAnimations();
   if (wardrobe) openWardrobe(); else closeWardrobe();
   if (states) openStates(); else closeStates();
   history.replaceState(null, "", name === "control" ? "#" : "#" + name);
@@ -839,145 +825,18 @@ function closeAvatar() {
   $("avatar-view").querySelector("iframe")?.remove();
 }
 
-// region animations
-// Which animation plays in which state or mood. The avatar page next to the list is the real one: previews and
-// saved changes play on it straight away. It talks to this page with postMessage.
-const anim = { slots: [], files: [], map: {}, expressions: [], dirty: false, opening: false };
-
-const animFrame = () => $("anim-preview").querySelector("iframe");
-const animPost = (message) => animFrame()?.contentWindow?.postMessage(message, location.origin);
-const animStatus = (text) => { $("anim-status").textContent = text; };
-
-window.addEventListener("message", (event) => {
-  if (event.origin !== location.origin || event.source !== animFrame()?.contentWindow) return;
-  const message = event.data || {};
-  if (message.type === "ifa-avatar") {
-    anim.expressions = message.expressions || [];
-    if ((message.failed || []).length) animStatus(`Couldn't load: ${message.failed.join(", ")}`);
-    renderAnimations();
-  } else if (message.type === "ifa-avatar-preview" && !message.ok) {
-    animStatus(`Couldn't play ${message.file}. It may not be a valid animation file.`);
-  }
-});
-
-async function openAnimations() {
-  if (anim.opening) return;
-  anim.opening = true;
-  const note = $("anim-note");
-  try {
-    if (!animFrame()) {
-      note.hidden = false;
-      note.textContent = "Loading…";
-      const info = await api("/api/avatar");
-      if (!info.ready) {
-        note.textContent = "Downloading the character (about 20 MB)…";
-        setTimeout(() => { if (!$("animations-view").hidden) openAnimations(); }, 3000);
-      } else {
-        const frame = document.createElement("iframe");
-        frame.title = "Ifa's avatar, for previewing animations";
-        frame.src = `/avatar/avatar.html?port=${info.port}&key=${encodeURIComponent(info.key)}`;
-        $("anim-preview").appendChild(frame);
-        note.hidden = true;
-      }
-    }
-    await loadAnimations();
-  } catch (e) {
-    note.textContent = `Couldn't open the preview: ${e.message}`;
-  } finally {
-    anim.opening = false;
-  }
-}
-
-function closeAnimations() {
-  animFrame()?.remove();
-}
-
-async function loadAnimations() {
-  const data = await api("/api/avatar/animations");
-  anim.slots = data.slots;
-  anim.files = data.files;
-  if (!anim.dirty) anim.map = data.map; // keep unsaved choices when only the file list is refreshed
-  renderAnimations();
-}
-
-function markAnimationsDirty() {
-  anim.dirty = true;
-  $("anim-save").disabled = false;
-  animStatus("Unsaved changes");
-}
-
-function slotCard(slot, playable) {
-  const entry = anim.map[slot.id] || (anim.map[slot.id] = { clips: [], expression: "" });
-  const chips = entry.clips.map((name) => el("span", { class: "anim-chip" },
-    name,
-    el("button", { type: "button", title: "Preview on the avatar", onclick: () => { animPost({ type: "ifa-preview", file: name }); animStatus(`Previewing ${name}`); } }, "▶"),
-    el("button", { type: "button", title: "Remove", onclick: () => { entry.clips = entry.clips.filter((c) => c !== name); markAnimationsDirty(); renderAnimations(); } }, "✕")));
-  const add = el("select", { "aria-label": `Add an animation to ${slot.label}` },
-    el("option", { value: "" }, "Add animation…"),
-    ...playable.filter((name) => !entry.clips.includes(name)).map((name) => el("option", { value: name }, name)));
-  add.addEventListener("change", () => {
-    if (!add.value) return;
-    entry.clips.push(add.value);
-    markAnimationsDirty();
-    renderAnimations();
-  });
-  const names = [...new Set([...anim.expressions, ...(entry.expression ? [entry.expression] : [])])];
-  const face = el("select", { "aria-label": `Face expression for ${slot.label}` },
-    el("option", { value: "" }, "No expression"),
-    ...names.map((name) => el("option", { value: name }, name)));
-  face.value = entry.expression;
-  face.addEventListener("change", () => { entry.expression = face.value; markAnimationsDirty(); });
-  return el("div", { class: "card anim-slot" },
-    el("h3", {}, slot.label),
-    el("p", { class: "hint" }, slot.hint),
-    el("div", { class: "anim-chips" }, chips.length ? chips : el("span", { class: "anim-muted" }, "No animations")),
-    el("div", { class: "anim-row" }, add, el("label", { class: "anim-muted" }, "Face: ", face)));
-}
-
-function renderAnimations() {
-  const playable = anim.files.filter((f) => f.playable).map((f) => f.name);
-  const skipped = anim.files.filter((f) => !f.playable);
-  const kinds = [...new Set(skipped.map((f) => f.name.slice(f.name.lastIndexOf("."))))].join(", ");
-  $("anim-files").textContent = `${playable.length} animation file${playable.length === 1 ? "" : "s"} found` +
-    (skipped.length ? `; ${skipped.length} more (${kinds}) can't be played yet: convert ${skipped.length === 1 ? "it" : "them"} to .vrma or .bvh.` : ".");
-  const box = $("anim-slots");
-  box.replaceChildren();
-  for (const group of ["state", "mood"]) {
-    box.append(el("div", { class: "anim-group" }, group === "state" ? "What she's doing" : "Mood while she speaks"));
-    if (group === "mood") box.append(el("p", { class: "anim-muted" }, "Ifa tags each reply with a mood. Even with no animations here, her face and posture change to match; add animations to have her play them while she speaks in that mood."));
-    for (const slot of anim.slots.filter((s) => s.group === group)) box.append(slotCard(slot, playable));
-  }
-  $("anim-save").disabled = !anim.dirty;
-}
-
-async function saveAnimations() {
-  $("anim-save").disabled = true;
-  try {
-    const data = await api("/api/avatar/animations", { slots: anim.map });
-    anim.map = data.map;
-    anim.files = data.files;
-    anim.dirty = false;
-    animPost({ type: "ifa-reload-map" });
-    animStatus("Saved. She's using it now.");
-    renderAnimations();
-  } catch (e) {
-    $("anim-save").disabled = false;
-    animStatus(`Couldn't save: ${e.message}`);
-  }
-}
-// endregion
-
 // region states
 // The character states (states.json): each has a prompt, actions and exits. The model judges the exits itself.
-const st = { config: { default: "", states: [] }, moods: [], kinds: [], files: [], live: null, selected: "", dirty: false, timer: null };
+const st = { config: { default: "", states: [] }, moods: [], kinds: [], files: [], outfits: [], live: null, selected: "", dirty: false, timer: null };
 const stStatus = (text) => { $("st-status").textContent = text; };
 const stCurrent = () => st.config.states.find((x) => x.id === st.selected);
 
 async function openStates() {
   try {
     const data = await api("/api/states");
-    Object.assign(st, { moods: data.moods, kinds: data.kinds, files: data.files, live: data.live });
+    Object.assign(st, { moods: data.moods, kinds: data.kinds, files: data.files, outfits: data.outfits || [], live: data.live });
     if (!st.dirty) st.config = data.config;
+    for (const x of st.config.states) x.animations = { idle: [], talking: [], ...(x.animations || {}) };
     if (!stCurrent()) st.selected = st.config.default || st.config.states[0]?.id || "";
     renderStates();
     clearInterval(st.timer);
@@ -1039,10 +898,19 @@ function addState() {
   if (!id) return;
   if (!/^[a-z][a-z0-9_]{0,23}$/.test(id)) { stStatus("Use lowercase letters, digits and underscores, starting with a letter."); return; }
   if (st.config.states.some((x) => x.id === id)) { stStatus(`There is already a state called ${id}.`); return; }
-  st.config.states.push({ id, label: id, prompt: "", mood: "", actions: [], transitions: [] });
+  st.config.states.push({ id, label: id, prompt: "", mood: "", outfit: "", animations: { idle: [], talking: [] }, actions: [], transitions: [] });
   st.selected = id;
   markStatesDirty();
   renderStates();
+}
+
+function clipList(label, list) {
+  const chips = el("div", { class: "anim-chips" }, ...list.map((name, i) => el("span", { class: "anim-chip" }, name,
+    el("button", { type: "button", title: "Remove", onclick: () => { list.splice(i, 1); markStatesDirty(); renderEditor(); } }, "✕"))));
+  const add = el("select", { "aria-label": `Add to ${label}` }, el("option", { value: "" }, "Add animation…"),
+    ...st.files.filter((f) => !list.includes(f)).map((f) => el("option", { value: f }, f)));
+  add.addEventListener("change", () => { if (!add.value) return; list.push(add.value); markStatesDirty(); renderEditor(); });
+  return el("div", { class: "st-field" }, `${label}: one is picked at random; none uses the built-in ones`, chips, add);
 }
 
 function renderEditor() {
@@ -1073,6 +941,10 @@ function renderEditor() {
     field("Name", textInput(x.label, (v) => { x.label = v; })),
     field("Prompt, added to what she is told while in this state", prompt),
     field("Default mood for the avatar", selectOf(st.moods, x.mood, (v) => { x.mood = v; }, "(none)")),
+    clipList("Idle animations", x.animations.idle),
+    clipList("Talking animations", x.animations.talking),
+    field("Outfit she puts on when she enters this state", selectOf(st.outfits.map((o) => ({ value: o.id, label: o.label })), x.outfit || "",
+      (v) => { x.outfit = v; }, "(keep what she's wearing)")),
     el("div", { class: "anim-row" },
       el("label", { class: "wd-part" }, Object.assign(el("input", { type: "radio", name: "st-default" }), { checked: st.config.default === x.id,
         onchange: () => { st.config.default = x.id; markStatesDirty(); renderStates(); } }), "Start here"),
@@ -1127,9 +999,9 @@ async function saveStates() {
 // endregion
 
 // region wardrobe
-// Which model file she wears and which of its parts show. Same idea as the Animations tab: the real avatar sits beside
+// Which model file she wears and which of its parts show. The real avatar sits beside
 // the controls. Picking another outfit reloads it; ticking a part acts on it live.
-const wd = { models: [], model: "", hidden: {}, shown: "", parts: [], dirty: false, opening: false };
+const wd = { models: [], model: "", hidden: {}, outfits: [], shown: "", parts: [], dirty: false, opening: false };
 
 const wdFrame = () => $("wd-preview").querySelector("iframe");
 const wdPost = (message) => wdFrame()?.contentWindow?.postMessage(message, location.origin);
@@ -1190,7 +1062,7 @@ function closeWardrobe() {
 async function loadWardrobe() {
   const data = await api("/api/avatar/wardrobe");
   wd.models = data.models;
-  if (!wd.dirty) { wd.model = data.wardrobe.model; wd.hidden = data.wardrobe.hidden; }
+  if (!wd.dirty) { wd.model = data.wardrobe.model; wd.hidden = data.wardrobe.hidden; wd.outfits = data.wardrobe.outfits || []; }
   renderWardrobe();
 }
 
@@ -1226,16 +1098,28 @@ function renderWardrobe() {
     });
     box.append(el("label", { class: "wd-part" }, checkbox, part.name));
   }
+  renderOutfits();
   $("wd-save").disabled = !wd.dirty;
+}
+
+function renderOutfits() {
+  const box = $("wd-outfits");
+  box.replaceChildren(...wd.outfits.map((o, i) => el("div", { class: "st-row exit", style: "grid-template-columns: 110px 130px 170px minmax(0, 1fr) auto" },
+    textInput(o.id, (v) => { o.id = v.trim().toLowerCase(); }, { placeholder: "id", "aria-label": "Outfit id" }),
+    textInput(o.label, (v) => { o.label = v; }, { placeholder: "name", "aria-label": "Outfit name" }),
+    selectOf(wd.models.map((m) => m.name), o.model, (v) => { o.model = v; }, "(pick a model)"),
+    textInput(o.when, (v) => { o.when = v; }, { placeholder: "when it suits", "aria-label": "When it suits" }),
+    el("button", { type: "button", class: "small", title: "Remove", onclick: () => { wd.outfits.splice(i, 1); markWardrobeDirty(); renderOutfits(); } }, "✕"))));
 }
 
 async function saveWardrobe() {
   $("wd-save").disabled = true;
   try {
-    const data = await api("/api/avatar/wardrobe", { model: wd.model, hidden: wd.hidden });
+    const data = await api("/api/avatar/wardrobe", { model: wd.model, hidden: wd.hidden, outfits: wd.outfits });
     wd.models = data.models;
     wd.model = data.wardrobe.model;
     wd.hidden = data.wardrobe.hidden;
+    wd.outfits = data.wardrobe.outfits || [];
     wd.dirty = false;
     wdStatus("Saved. The Avatar tab uses it from now on.");
     renderWardrobe();
@@ -1325,12 +1209,16 @@ async function loadTranscripts(more = false) {
 $("tab-control").addEventListener("click", () => showView("control"));
 $("tab-transcripts").addEventListener("click", () => showView("transcripts"));
 $("tab-avatar").addEventListener("click", () => showView("avatar"));
-$("tab-animations").addEventListener("click", () => showView("animations"));
 $("tab-wardrobe").addEventListener("click", () => showView("wardrobe"));
 $("tab-states").addEventListener("click", () => showView("states"));
 $("st-save").addEventListener("click", saveStates);
 $("st-refresh").addEventListener("click", refreshLive);
 $("wd-save").addEventListener("click", saveWardrobe);
+$("wd-add-outfit").addEventListener("click", () => {
+  wd.outfits.push({ id: "", label: "", model: "", when: "" });
+  markWardrobeDirty();
+  renderOutfits();
+});
 $("wd-refresh").addEventListener("click", () => loadWardrobe().then(() => wdStatus("Refreshed")).catch((e) => wdStatus(e.message)));
 $("wd-model").addEventListener("change", () => {
   wd.model = $("wd-model").value;
@@ -1339,9 +1227,6 @@ $("wd-model").addEventListener("change", () => {
   renderWardrobe();
   api("/api/avatar").then(mountWardrobeFrame).catch((e) => wdStatus(e.message));
 });
-$("anim-save").addEventListener("click", saveAnimations);
-$("anim-stop").addEventListener("click", () => { animPost({ type: "ifa-preview-stop" }); animStatus(""); });
-$("anim-refresh").addEventListener("click", () => loadAnimations().then(() => animStatus("Refreshed")).catch((e) => animStatus(e.message)));
 $("tx-filter").addEventListener("change", () => loadTranscripts());
 $("tx-refresh").addEventListener("click", () => loadTranscripts());
 $("tx-more").addEventListener("click", () => loadTranscripts(true));
@@ -1357,7 +1242,6 @@ $("tx-export").addEventListener("click", async () => {
 });
 if (location.hash === "#transcripts") showView("transcripts");
 if (location.hash === "#avatar") showView("avatar");
-if (location.hash === "#animations") showView("animations");
 if (location.hash === "#wardrobe") showView("wardrobe");
 if (location.hash === "#states") showView("states");
 // endregion

@@ -54,6 +54,9 @@ SETTINGS = (
     Setting("IFA_STATES", "Character states", "model", "bool", "1",
             "Give Ifa the states in states.json (or states.example.json): each adds its own prompt, actions and exits to what the "
             "model is told. Edit them in the launcher's States tab. Off sends no state note."),
+    Setting("IFA_WARDROBE_CONTROL", "Let Ifa change outfits", "model", "bool", "1",
+            "Let her change into the outfits defined in the launcher's Wardrobe tab: a state can put one on, and she can choose one "
+            "herself when it suits (a work call, a party). Off keeps her in the outfit you chose."),
     Setting("IFA_OLLAMA_NUM_CTX", "Context size (tokens)", "model", "number", "8192",
             "How much the model can read per request. Ifa's prompt is about 4,000 tokens before any conversation; "
             "too small and Ollama drops your message (the 'No user query found' error).", minimum=4096, maximum=65536),

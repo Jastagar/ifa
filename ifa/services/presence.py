@@ -72,6 +72,8 @@ class Presence:
         self._state = ""
         self._action: dict | None = None
         self._action_seq = 0
+        self._outfit: dict | None = None
+        self._animations: dict | None = None
 
     def set_state(self, state: str) -> None:
         with self._lock:
@@ -82,6 +84,16 @@ class Presence:
         with self._lock:
             self._action_seq += 1
             self._action = {**action, "seq": self._action_seq, "at": time.monotonic()} if action else None
+
+    def set_animations(self, animations: dict | None) -> None:
+        """The state's own idle and talking clips ({idle: [...], talking: [...]}), or None for the built-in ones."""
+        with self._lock:
+            self._animations = animations
+
+    def set_outfit(self, outfit: dict | None) -> None:
+        """The outfit she should be wearing ({id, model}), or None for her usual model."""
+        with self._lock:
+            self._outfit = {"id": outfit["id"], "model": outfit["model"]} if outfit and outfit.get("model") else None
 
     def set_emotion(self, emotion: str) -> None:
         with self._lock:
@@ -118,6 +130,8 @@ class Presence:
             return {
                 "phase": SPEAKING if speaking else self._phase,
                 "state": self._state,
+                "outfit": self._outfit,
+                "animations": self._animations,
                 "action": {k: action[k] for k in ("id", "clip", "kind", "seq")} if action else None,
                 "bands": bands,
                 "subtitle": self._subtitle if speaking else "",

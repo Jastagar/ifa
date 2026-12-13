@@ -16,6 +16,7 @@
   #subtitle { z-index: 10; position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: min(560px, calc(100% - 32px));
               padding: 10px 16px; border-radius: 16px; background: rgba(20, 16, 30, 0.8); color: #f3eefc;
               font: 16px/1.4 system-ui, sans-serif; text-align: center; display: none; }
+  #curtain { position: fixed; inset: 0; z-index: 5; background: #15121d; opacity: 0; pointer-events: none; transition: opacity 0.25s; }
   #view-tools { z-index: 10; position: fixed; top: 12px; right: 12px; display: flex; gap: 8px; }
   #view-tools button { padding: 6px 12px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 999px;
                        background: rgba(20, 16, 30, 0.7); color: #f3eefc; font: 13px system-ui, sans-serif; }
@@ -38,6 +39,7 @@
   window.addEventListener('error', (e) => window.IfaBridge?.log(`error: ${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})`));
   window.addEventListener('unhandledrejection', (e) => window.IfaBridge?.log(`error: ${e.reason?.message || e.reason}`));
 </script>
+<div id="curtain"></div>
 <div id="subtitle"></div>
 <div id="view-tools">
   <button id="flip" type="button" title="Do a somersault">Flip</button>
@@ -70,6 +72,8 @@ function streamBridge() {
     subtitle: () => state.subtitle,
     emotion: () => state.emotion || 'neutral',
     action: () => state.action || null,
+    outfit: () => state.outfit || null,
+    animations: () => state.animations || null,
     log: (t) => console.log('[avatar]', t),
   };
 }
@@ -89,16 +93,13 @@ function updateSubtitle() {
 const ASSETS = './aikeya/';
 const DEFAULT_MODEL = 'utsuwa.vrm';
 const ANIM_DIR = ASSETS + 'animations/';
-// What plays when. The launcher's Animations tab writes aikeya/animation-map.json; without it she behaves as before.
-// Keep in step with DEFAULTS in launcher/avatar_map.py.
-const DEFAULT_MAP = { slots: {
-  idle: { clips: ['idle.vrma', 'idle_2.vrma', 'idle_3.vrma', 'idle_4.vrma', 'idle_5.vrma'] },
-  talking: { clips: ['talking.vrma'] },
-  // Moods have no clips by default; they change her face and posture, and play clips if you map some.
-  happy: { clips: [], expression: 'happy' }, excited: { clips: [], expression: 'happy' }, sad: { clips: [], expression: 'sad' },
-  annoyed: { clips: [], expression: 'angry' }, angry: { clips: [], expression: 'angry' },
-  curious: { clips: [], expression: 'surprised' }, tired: { clips: [], expression: 'relaxed' },
-} };
+// Her idle and talking animations when the current state gives her none of its own (a state's sets replace these).
+const DEFAULT_ANIMATIONS = {
+  idle: ['idle.vrma', 'idle_2.vrma', 'idle_3.vrma', 'idle_4.vrma', 'idle_5.vrma'],
+  talking: ['talking.vrma'],
+};
+// The face she makes while speaking in each mood (VRM preset names). MOOD_POSTURE below sets how her head sits.
+const MOOD_FACES = { happy: 'happy', excited: 'happy', sad: 'sad', annoyed: 'angry', angry: 'angry', curious: 'surprised', tired: 'relaxed' };
 const ASLEEP = new Set(['STOPPED', 'SEARCHING', 'CONNECTING']);
 
 // Arms relaxed at the sides, used until the first animation arrives (Aikeya's VRM_POSE_CONFIG).
@@ -372,19 +373,16 @@ function loadBvhClip(url, name) {
     .catch((e) => { bridge.log(`Couldn't load ${name}: ${e.message}`); return null; });
 }
 
-// === Animation slots: which clips play when ===
-// A slot is a state of Ifa's (idle, listening, thinking, talking) or, while she speaks, a mood. Each holds clips to
-// pick from at random and an optional face expression. Slots with no clips fall back: a mood to talking, and
-// talking, listening and thinking to idle.
+// === Animation slots: idle and talking ===
+// Each slot holds clips to pick from at random. The current state decides which (see updateAnimations); with none of its
+// own she uses DEFAULT_ANIMATIONS. While she speaks the talking clips play, otherwise the idle ones.
 const SLOT_FADE = 0.35;
 const SLOT_EXPRESSION = 0.6;
 // While her mouth is moving, faces are held lighter so they don't fight the mouth shapes (SillyTavern's VRM extension does the same).
 const SLOT_EXPRESSION_SPEAKING = 0.35;
 // Driven by lip-sync and blinking; a slot's expression must not fight them.
 const RESERVED = new Set(['aa', 'ih', 'ou', 'ee', 'oh', 'blink', 'blinkLeft', 'blinkRight', 'lookUp', 'lookDown', 'lookLeft', 'lookRight']);
-let animationMap = DEFAULT_MAP;
 const clipCache = new Map(); // file name -> Promise of its clip (null if it can't be played)
-const clipStatus = {};       // file name -> loaded?
 const slotClips = {};        // slot -> loaded clips
 const lastClip = new Map();  // slot -> the clip it played last, so a repeat is avoided
 const slotExpression = new Map(); // expression name -> weight now
@@ -392,18 +390,6 @@ let slotsReady = false;
 let currentSlot = null;
 let currentAction = null;
 let slotTimer = null;
-let previewing = false;
-
-async function fetchMap() {
-  try {
-    const response = await fetch(`${ASSETS}animation-map.json?${Date.now()}`, { cache: 'no-store' });
-    if (!response.ok) return DEFAULT_MAP;
-    const saved = await response.json();
-    return { slots: { ...DEFAULT_MAP.slots, ...(saved.slots || {}) } };
-  } catch (e) {
-    return DEFAULT_MAP;
-  }
-}
 
 function loadMappedClip(file) {
   if (!clipCache.has(file)) {
@@ -412,18 +398,21 @@ function loadMappedClip(file) {
     if (bareName && /\.vrma$/i.test(file)) loading = loadClip(ANIM_DIR + encodeURIComponent(file));
     else if (bareName && /\.bvh$/i.test(file)) loading = loadBvhClip(ANIM_DIR + encodeURIComponent(file), file);
     else bridge.log(`${file}: only .vrma and .bvh files can be played (convert .fbx first)`);
-    clipCache.set(file, loading.then((clip) => { clipStatus[file] = Boolean(clip); return clip; }));
+    clipCache.set(file, loading);
   }
   return clipCache.get(file);
 }
 
-async function loadSlots(map) {
-  animationMap = map;
-  for (const name of Object.keys(slotClips)) delete slotClips[name];
-  await Promise.all(Object.entries(map.slots).map(async ([name, slot]) => {
-    const clips = await Promise.all((slot.clips || []).map(loadMappedClip));
-    slotClips[name] = clips.filter(Boolean);
+async function loadSlots(sets) {
+  const loaded = {};
+  await Promise.all(['idle', 'talking'].map(async (name) => {
+    const own = sets && Array.isArray(sets[name]) ? sets[name] : [];
+    const load = async (files) => (await Promise.all(files.map(loadMappedClip))).filter(Boolean);
+    loaded[name] = own.length ? await load(own) : [];
+    if (!loaded[name].length) loaded[name] = await load(DEFAULT_ANIMATIONS[name]); // none given, or none could be loaded
   }));
+  for (const name of Object.keys(slotClips)) delete slotClips[name]; // swapped in one go, so she never has no clips meanwhile
+  Object.assign(slotClips, loaded);
 }
 
 function pickClip(slot) {
@@ -446,7 +435,7 @@ function startClip(clip, slot, fade, loop = THREE.LoopRepeat, clamp = false) {
   clearTimeout(slotTimer);
   // Idle moves on to another clip every loop or two (as Aikeya does); the other slots just loop.
   if (slot === 'idle' && slotClips.idle.length > 1) {
-    slotTimer = setTimeout(() => { if (currentSlot === 'idle' && !previewing) playSlot('idle', 1.2); },
+    slotTimer = setTimeout(() => { if (currentSlot === 'idle') playSlot('idle', 1.2); },
       clip.duration * (1 + Math.random()) * 1000);
   }
 }
@@ -463,17 +452,8 @@ function hasClips(slot) {
 }
 
 function wantedSlot(phase) {
-  if (previewing || activeAction) return currentSlot;
-  if (phase === 'SPEAKING') {
-    const emotion = (bridge.emotion && bridge.emotion()) || 'neutral';
-    if (emotion !== 'neutral' && hasClips(emotion)) return emotion;
-    if (hasClips('talking')) return 'talking';
-  } else if (phase === 'THINKING' && hasClips('thinking')) {
-    return 'thinking';
-  } else if (phase === 'LISTENING' && hasClips('listening')) {
-    return 'listening';
-  }
-  return 'idle';
+  if (activeAction) return currentSlot;
+  return phase === 'SPEAKING' && hasClips('talking') ? 'talking' : 'idle';
 }
 
 function updateSlot(phase) {
@@ -487,15 +467,14 @@ function updateSlot(phase) {
   }
 }
 
-// The active slot's face expression, eased in and out. Set before blinking and lip-sync, which win.
+// The mood's face, eased in and out. Set before blinking and lip-sync, which win.
 function currentMood(speaking) {
   return (speaking && bridge.emotion && bridge.emotion()) || 'neutral';
 }
 
-// The mood's face while she speaks in one; otherwise the face of whatever slot is playing.
+// The face for the mood she is speaking in, if she has one.
 function activeExpression(speaking) {
-  const mood = currentMood(speaking);
-  return (mood !== 'neutral' && animationMap.slots?.[mood]?.expression) || animationMap.slots?.[currentSlot]?.expression || '';
+  return MOOD_FACES[currentMood(speaking)] || '';
 }
 
 function updateSlotExpression(dt, speaking) {
@@ -558,46 +537,47 @@ function onActionFinished(event) {
   if (activeAction && activeAction.kind === 'once' && event.action === currentAction) endAction();
 }
 
-// --- the launcher's Animations tab embeds this page and talks to it ---
+// === Her animations per state ===
+// The PC sends the current state's own idle and talking clips ({ idle: [...], talking: [...] }; empty lists mean the built-in
+// ones). The phone passes it as JSON text, the browser as an object.
+let appliedAnimations = '';
+let loadingAnimations = false;
+
+function readAnimations() {
+  const raw = bridge.animations ? bridge.animations() : null;
+  if (!raw) return { key: '', sets: null };
+  try { return { key: typeof raw === 'string' ? raw : JSON.stringify(raw), sets: typeof raw === 'string' ? JSON.parse(raw) : raw }; }
+  catch (e) { return { key: '', sets: null }; }
+}
+
+async function updateAnimations() {
+  if (!slotsReady || loadingAnimations) return;
+  const { key, sets } = readAnimations();
+  if (key === appliedAnimations) return;
+  appliedAnimations = key;
+  loadingAnimations = true;
+  try {
+    await loadSlots(sets);
+    currentSlot = null; // the next frame picks from the new clips
+  } finally {
+    loadingAnimations = false;
+  }
+}
+
+// --- the launcher's Wardrobe tab embeds this page and talks to it ---
 function announce() {
   if (window.parent === window) return;
   window.parent.postMessage({
     type: 'ifa-avatar',
-    expressions: [...expressionNames].filter((n) => !RESERVED.has(n)),
-    failed: Object.keys(clipStatus).filter((file) => !clipStatus[file]),
     model: modelFile,
     parts: [...parts].map(([name, meshes]) => ({ name, visible: meshes.some((mesh) => mesh.visible) })),
   }, location.origin);
-}
-
-async function previewFile(file) {
-  const clip = await loadMappedClip(file);
-  window.parent.postMessage({ type: 'ifa-avatar-preview', file, ok: Boolean(clip) }, location.origin);
-  if (!clip) return;
-  previewing = true;
-  startClip(clip, '__preview__', SLOT_FADE);
-}
-
-function stopPreview() {
-  previewing = false;
-  currentSlot = null; // the next frame picks what she should be doing now
-}
-
-async function reloadMap() {
-  stopPreview();
-  clipCache.clear();
-  for (const file of Object.keys(clipStatus)) delete clipStatus[file];
-  await loadSlots(await fetchMap());
-  announce();
 }
 
 window.addEventListener('message', (event) => {
   if (event.origin !== location.origin || event.source !== window.parent || !vrm || !mixer) return;
   const message = event.data || {};
   if (message.type === 'ifa-hello') announce();
-  else if (message.type === 'ifa-preview' && typeof message.file === 'string') previewFile(message.file);
-  else if (message.type === 'ifa-preview-stop') stopPreview();
-  else if (message.type === 'ifa-reload-map') reloadMap();
   else if (message.type === 'ifa-part' && typeof message.name === 'string') setPartVisible(message.name, Boolean(message.visible));
 });
 
@@ -770,10 +750,12 @@ renderer.setAnimationLoop(() => {
   if (renderer.domElement.clientWidth !== window.innerWidth || renderer.domElement.clientHeight !== window.innerHeight) layout();
   controls.update();
   updateSubtitle();
+  updateOutfit();
   if (vrm && mixer) {
     const phase = bridge.phase();
     const speaking = phase === 'SPEAKING';
     updateAction();
+    updateAnimations();
     updateSlot(phase);
     mixer.update(dt);
     // The idle animations move her hips around the floor; keep her where she stands (height still moves).
@@ -834,18 +816,87 @@ function setPartVisible(name, visible) {
   for (const mesh of parts.get(name) || []) mesh.visible = visible;
 }
 
-// === Load the character ===
-wardrobe = await fetchWardrobe();
-modelFile = pickModelFile();
+// === Outfits: the PC can change the model she wears while she runs ===
+// An outfit arrives as { id, model } (a file in aikeya/models/); null means her usual model. Loading takes a moment, so a dark
+// curtain fades over the swap. Her animations are rebuilt for the new model, because a clip is bound to one model.
 const loadModel = (file) => loader().loadAsync(ASSETS + 'models/' + encodeURIComponent(file));
-loadModel(modelFile).catch((e) => {
-  if (modelFile === DEFAULT_MODEL) throw e;
-  bridge.log(`Couldn't load ${modelFile} (${e.message}); wearing ${DEFAULT_MODEL}`);
-  modelFile = DEFAULT_MODEL;
-  return loadModel(modelFile);
-}).then(async (gltf) => {
+const curtain = document.getElementById('curtain');
+const previewModel = new URLSearchParams(location.search).get('model'); // the Wardrobe tab is trying a model: don't override it
+const failedModels = new Set();
+let baseModel = DEFAULT_MODEL; // what she wears when no outfit is asked for
+let wantedModel = null;
+let changingOutfit = false;
+let rawOutfit = null;
+let parsedOutfit = null;
+
+function readOutfit() {
+  const raw = bridge.outfit ? bridge.outfit() : null;
+  if (raw !== rawOutfit) {
+    rawOutfit = raw;
+    try { parsedOutfit = typeof raw === 'string' ? (raw ? JSON.parse(raw) : null) : raw; } catch (e) { parsedOutfit = null; }
+  }
+  return parsedOutfit;
+}
+
+function updateOutfit() {
+  if (!vrm || previewModel || changingOutfit) return;
+  const event = readOutfit();
+  const want = event && typeof event.model === 'string' && /^[^\\/]+\.vrm$/i.test(event.model) ? event.model : baseModel;
+  if (want === modelFile || failedModels.has(want)) return;
+  wantedModel = want;
+  changeOutfit();
+}
+
+async function changeOutfit() {
+  if (changingOutfit) return;
+  changingOutfit = true;
+  curtain.style.opacity = '1';
+  try {
+    while (wantedModel && wantedModel !== modelFile) {
+      const file = wantedModel;
+      await new Promise((resolve) => setTimeout(resolve, 260)); // the curtain is down
+      try {
+        const gltf = await loadModel(file);
+        if (!gltf.userData.vrm) throw new Error('not a VRM model');
+        removeCharacter();
+        await installCharacter(gltf, file, false);
+        bridge.log(`now wearing ${file}`);
+      } catch (e) {
+        failedModels.add(file);
+        bridge.log(`Couldn't change into ${file}: ${e.message}`);
+        wantedModel = modelFile; // keep what she is wearing
+      }
+    }
+  } finally {
+    wantedModel = null;
+    curtain.style.opacity = '0';
+    changingOutfit = false;
+  }
+}
+
+function removeCharacter() {
+  if (flip) endFlip();
+  clearTimeout(slotTimer);
+  mixer.stopAllAction();
+  mixer.uncacheRoot(vrm.scene);
+  scene.remove(vrm.scene);
+  VRMUtils.deepDispose(vrm.scene);
+  parts.clear();
+  clipCache.clear();
+  currentAction = null;
+  currentSlot = null;
+  activeAction = null;
+  slotsReady = false;
+  vrm = null;
+  mixer = null;
+}
+
+// Sets a loaded model up as the character: the first one at startup, and each outfit after that.
+async function installCharacter(gltf, file, first) {
   vrm = gltf.userData.vrm;
   if (!vrm) throw new Error('not a VRM model');
+  modelFile = file;
+  if (first) baseModel = file;
   VRMUtils.removeUnnecessaryVertices(gltf.scene);
   VRMUtils.combineSkeletons(gltf.scene);
   VRMUtils.rotateVRM0(vrm);
@@ -863,7 +914,7 @@ loadModel(modelFile).catch((e) => {
   for (const name of wardrobe.hidden?.[modelFile] || []) setPartVisible(name, false);
   vrm.scene.updateMatrixWorld(true);
   headY = vrm.humanoid.getNormalizedBoneNode('head').getWorldPosition(new THREE.Vector3()).y;
-  restoreView();
+  if (first) restoreView(); // changing outfit keeps the camera where you have put it
 
   hipsRest = vrm.humanoid.getNormalizedBoneNode('hips')?.position.clone() ?? null;
   expressionNames = new Set((vrm.expressionManager?.expressions || []).map((e) => e.expressionName));
@@ -871,12 +922,25 @@ loadModel(modelFile).catch((e) => {
   mixer = new THREE.AnimationMixer(vrm.scene);
   mixer.addEventListener('finished', onActionFinished);
 
-  await loadSlots(await fetchMap());
+  const { key, sets } = readAnimations();
+  appliedAnimations = key;
+  await loadSlots(sets);
   slotsReady = true;
   const counts = Object.entries(slotClips).filter(([, clips]) => clips.length).map(([name, clips]) => `${name} ${clips.length}`);
-  bridge.log(`ready (animations: ${counts.join(', ') || 'none'})`);
+  bridge.log(`ready in ${file} (animations: ${counts.join(', ') || 'none'})`);
   announce();
-}).catch((e) => bridge.log(`Couldn't load the character: ${e.message}`));
+}
+
+// === Load the character ===
+wardrobe = await fetchWardrobe();
+modelFile = pickModelFile();
+loadModel(modelFile).catch((e) => {
+  if (modelFile === DEFAULT_MODEL) throw e;
+  bridge.log(`Couldn't load ${modelFile} (${e.message}); wearing ${DEFAULT_MODEL}`);
+  modelFile = DEFAULT_MODEL;
+  return loadModel(modelFile);
+}).then((gltf) => installCharacter(gltf, modelFile, true))
+  .catch((e) => bridge.log(`Couldn't load the character: ${e.message}`));
 </script>
 </body>
 </html>

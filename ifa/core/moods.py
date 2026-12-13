@@ -31,10 +31,11 @@ MOOD_SOUND = {"sad": "sigh", "tired": "sigh", "annoyed": "sigh", "happy": "chuck
 MOOD_SOUND_CHANCE = 0.35
 
 TAG = re.compile(r"\[(clear throat|[A-Za-z]{2,16})\]", re.IGNORECASE)
-# [go: playful] changes her state, [do: dance] performs an action (see ifa/core/states.py). Never spoken or shown.
-DIRECTIVE = re.compile(r"\[\s*(go|do)\s*:\s*([A-Za-z0-9_]{1,24})\s*\]", re.IGNORECASE)
+# [go: playful] changes her state, [do: dance] performs an action, [wear: party] changes her outfit (see ifa/core/states.py).
+# Never spoken or shown.
+DIRECTIVE = re.compile(r"\[\s*(go|do|wear)\s*:\s*([A-Za-z0-9_]{1,24})\s*\]", re.IGNORECASE)
 # Anything else that looks like a state tag ("[go to playful]", "[do: dance now]") is dropped from speech too.
-LOOSE_DIRECTIVE = re.compile(r"\[\s*(?:go|do|state|action)\b[^\[\]\n]{0,40}\]", re.IGNORECASE)
+LOOSE_DIRECTIVE = re.compile(r"\[\s*(?:go|do|wear|state|action|outfit)\b[^\[\]\n]{0,40}\]", re.IGNORECASE)
 # Any bracketed leftovers are dropped as well: a bracket is never something to say aloud.
 STRAY = re.compile(r"\[([^\[\]\n]{1,40})\]")
 _KNOWN_FOR_DISPLAY = re.compile(r"\[(?:" + "|".join(re.escape(t) for t in SOUNDS + STYLES) + r")\]", re.IGNORECASE)
@@ -82,7 +83,7 @@ def split(text: str) -> list[tuple[str | None, str]]:
 
 
 def directives(text: str) -> list[tuple[str, str]]:
-    """The [go: x] and [do: x] tags in `text`, in order, as [("go" | "do", "x")]."""
+    """The [go: x], [do: x] and [wear: x] tags in `text`, in order, as [("go" | "do" | "wear", "x")]."""
     return [(kind.lower(), ident.lower()) for kind, ident in DIRECTIVE.findall(text)]
 
 
