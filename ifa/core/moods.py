@@ -32,7 +32,11 @@ MOOD_SOUND_CHANCE = 0.35
 
 TAG = re.compile(r"\[(clear throat|[A-Za-z]{2,16})\]", re.IGNORECASE)
 # [go: playful] changes her state, [do: dance] performs an action (see ifa/core/states.py). Never spoken or shown.
-DIRECTIVE = re.compile(r"\[\s*(go|do)\s*:\s*([A-Za-z][A-Za-z0-9_]{0,23})\s*\]", re.IGNORECASE)
+DIRECTIVE = re.compile(r"\[\s*(go|do)\s*:\s*([A-Za-z0-9_]{1,24})\s*\]", re.IGNORECASE)
+# Anything else that looks like a state tag ("[go to playful]", "[do: dance now]") is dropped from speech too.
+LOOSE_DIRECTIVE = re.compile(r"\[\s*(?:go|do|state|action)\b[^\[\]\n]{0,40}\]", re.IGNORECASE)
+# Any bracketed leftovers are dropped as well: a bracket is never something to say aloud.
+STRAY = re.compile(r"\[([^\[\]\n]{1,40})\]")
 _KNOWN_FOR_DISPLAY = re.compile(r"\[(?:" + "|".join(re.escape(t) for t in SOUNDS + STYLES) + r")\]", re.IGNORECASE)
 
 
@@ -63,7 +67,7 @@ def split(text: str) -> list[tuple[str | None, str]]:
     `mood` is None when nothing changed (text before any mood tag, or after a tag that isn't a mood). A mood tag
     with no words after it gives (mood, "") so the change still counts. Unknown tags are dropped.
     """
-    pieces = TAG.split(DIRECTIVE.sub(" ", text))  # text, tag, text, tag, text ...
+    pieces = TAG.split(_without_directives(text, " "))  # text, tag, text, tag, text ...
     segments: list[list] = [[None, pieces[0]]]
     for tag, words in zip(pieces[1::2], pieces[2::2]):
         name = " ".join(tag.lower().split())
@@ -73,7 +77,7 @@ def split(text: str) -> list[tuple[str | None, str]]:
             segments.append([name, words])
         else:
             segments[-1][1] += f" {words}"
-    result = [(mood, " ".join(words.split())) for mood, words in segments]
+    result = [(mood, _tidy(_drop_stray(words))) for mood, words in segments]
     return [(mood, words) for mood, words in result if mood or words]
 
 
@@ -84,7 +88,7 @@ def directives(text: str) -> list[tuple[str, str]]:
 
 def display(text: str) -> str:
     """`text` as it should be shown: without sound, style or state tags."""
-    return " ".join(_KNOWN_FOR_DISPLAY.sub("", DIRECTIVE.sub("", text)).split())
+    return _tidy(_KNOWN_FOR_DISPLAY.sub("", _without_directives(text, "")))
 
 
 def plain(text: str) -> str:
@@ -102,6 +106,20 @@ def for_voice(words: str, mood: str, mood_changed: bool, rng: random.Random | No
     if _switched_on("IFA_VOICE_STYLE") and mood in MOOD_STYLE:  # every sentence: each is voiced on its own
         spoken = f"[{MOOD_STYLE[mood]}] {spoken}"
     return spoken
+
+
+def _without_directives(text: str, replacement: str) -> str:
+    return LOOSE_DIRECTIVE.sub(replacement, DIRECTIVE.sub(replacement, text))
+
+
+def _tidy(text: str) -> str:
+    """Single spaces, and none left in front of punctuation where a tag was removed."""
+    return re.sub(r"\s+([.,!?;:])", r"\1", " ".join(text.split()))
+
+
+def _drop_stray(words: str) -> str:
+    """Remove bracketed leftovers, keeping the sound tags (which are the only brackets the voice may be given)."""
+    return STRAY.sub(lambda m: m.group(0) if m.group(1).lower() in SOUNDS else " ", words)
 
 
 def _sound_tags_on() -> bool:

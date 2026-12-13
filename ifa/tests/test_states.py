@@ -20,7 +20,11 @@ class DirectiveTests(unittest.TestCase):
         self.assertNotIn("go:", moods.display(text))
 
     def test_other_brackets_are_not_directives(self):
-        self.assertEqual(moods.directives("go: now [go now] [go: 1x]"), [])
+        self.assertEqual(moods.directives("go: now [go now] [go to calm]"), [])
+
+    def test_a_number_is_parsed_so_it_can_be_refused_and_logged_but_is_never_spoken(self):
+        self.assertEqual(moods.directives("Hi [go: 1] there"), [("go", "1")])
+        self.assertEqual(moods.split("Hi [go: 1] there"), [(None, "Hi there")])
 
 
 class StateMachineTests(unittest.TestCase):
@@ -31,8 +35,8 @@ class StateMachineTests(unittest.TestCase):
     def test_starts_in_the_default_state_and_the_note_lists_its_actions_and_exits(self):
         self.assertEqual(self.m.snapshot()["state"], "calm")
         note = self.m.block()
-        self.assertIn("- wave:", note)
-        self.assertIn("- playful (Playful):", note)
+        self.assertIn("- [do: wave]:", note)
+        self.assertIn("- [go: playful] (Playful):", note)
         self.assertNotIn("dance", note)
 
     def test_only_listed_exits_and_actions_are_accepted(self):

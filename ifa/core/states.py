@@ -208,12 +208,12 @@ class StateMachine:
             if self._held:
                 lines.append(f'You are still doing "{self._held["id"]}" ({self._held["kind"]}).')
             if state["actions"]:
-                lines.append("Actions you can do now, by writing [do: id] in your reply. Most replies use none:")
-                lines += [f'- {a["id"]}: {a["when"] or "when it fits"}' for a in state["actions"]]
+                lines.append("Actions you can do now. Write the tag exactly as shown. Most replies use none:")
+                lines += [f'- [do: {a["id"]}]: {a["when"] or "when it fits"}' for a in state["actions"]]
             if state["transitions"]:
-                lines.append("Changes of state you can make, by writing [go: id]. Only when the condition really holds; "
-                             "most replies change nothing:")
-                lines += [f'- {t["to"]} ({self._by_id[t["to"]]["label"]}): {t["when"] or "when it fits"}'
+                lines.append("Changes of state you can make. Write the tag exactly as shown, never a number, and only when the "
+                             "condition really holds. Most replies change nothing:")
+                lines += [f'- [go: {t["to"]}] ({self._by_id[t["to"]]["label"]}): {t["when"] or "when it fits"}'
                           for t in state["transitions"]]
             lines.append("These tags are never spoken.]\n")
             return "\n".join(lines)

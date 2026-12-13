@@ -41,8 +41,15 @@ class SplitTests(unittest.TestCase):
     def test_a_tag_with_no_words_still_counts(self):
         self.assertEqual(moods.split("[tired]"), [("tired", "")])
 
-    def test_brackets_that_are_not_single_words_are_left_alone(self):
-        self.assertEqual(moods.split("See [the docs] for more."), [(None, "See [the docs] for more.")])
+    def test_other_brackets_are_never_spoken(self):
+        self.assertEqual(moods.split("See [the docs] for more."), [(None, "See for more.")])
+        self.assertEqual(moods.split("Result [1] and [a longer phrase]."), [(None, "Result and.")])
+
+    def test_state_tags_with_a_wrong_id_or_shape_are_dropped_too(self):
+        for text in ("Hello [go: 1] there.", "Hello [go: Playful_Mode] there.", "Hello [go to playful] there.",
+                     "Hello [do: dance now] there.", "Hello [state: calm] there."):
+            self.assertEqual(moods.split(text), [(None, "Hello there.")], text)
+        self.assertEqual(moods.directives("[go: 1]"), [("go", "1")])  # kept so the machine can refuse it and log it
 
     def test_plain_removes_tags_for_the_guards(self):
         self.assertEqual(moods.plain("[neutral] Playing music now."), "Playing music now.")
