@@ -41,3 +41,6 @@ google_credentials.json
 
 # Test runs on a Mac turn the Windows dump path (c:\temp\...) into a folder here
 /c:*
+
+# Clips from scripts/try_voice.py
+/voice_try/

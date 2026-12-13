@@ -64,6 +64,7 @@ def run_turn(
     PRESENCE.set_emotion(NEUTRAL)  # a new reply starts in a plain mood unless it tags another
     if on_mood:
         on_mood(NEUTRAL)
+    mood_now = voiced_mood = NEUTRAL
     answer_started = threading.Event()
     filler_played = False
     speech_order = threading.Lock()
@@ -84,18 +85,22 @@ def run_turn(
             ctx.tts.play_clip(audio, phrase)
 
     def on_answer_sentence(sentence: str) -> None:
+        nonlocal mood_now, voiced_mood
         with speech_order:
             timer.mark("first_sentence")
             answer_started.set()
             # The model's mood tags set how the avatar acts; they are never spoken or shown.
             for mood, words in moods.split(sentence):
                 if mood:
+                    mood_now = mood
                     PRESENCE.set_emotion(mood)
                     if on_mood:
                         on_mood(mood)
                 if words:
-                    PRESENCE.subtitle(words)
-                    on_sentence(words)
+                    # Shown without sound tags; the voice gets them (and any experimental style or mood sound).
+                    PRESENCE.subtitle(moods.display(words))
+                    on_sentence(moods.for_voice(words, mood_now, mood_now != voiced_mood))
+                    voiced_mood = mood_now
 
     agent_future = executor.submit(
         agent_turn_stream, user_input, ctx, memory, on_answer_sentence, play_filler
@@ -122,8 +127,9 @@ def run_phone_turn(
     def on_sentence(sentence: str) -> None:
         if not sentence.strip():
             return
-        print(f"Ifa (phone): {sentence}")
-        phone.send_reply(sentence)
+        shown = moods.display(sentence)
+        print(f"Ifa (phone): {shown}")
+        phone.send_reply(shown)
         phone_tts.enqueue(sentence)
 
     pc_tts = ctx.tts
@@ -296,7 +302,7 @@ def run() -> None:
     def on_sentence(sentence: str):
         if not sentence.strip():
             return
-        print(f"Ifa: {sentence}")
+        print(f"Ifa: {moods.display(sentence)}")
         speech_queue.enqueue(sentence)
 
     if os.environ.get("IFA_API_ENABLED", "1").lower() not in {"0", "false", "no", "off"}:

@@ -1,48 +1,94 @@
-"""The mood tags Ifa puts in her replies, for the avatar.
+"""The tags Ifa puts in her replies: moods for the avatar, and sounds for her voice.
 
-The model starts a reply, or a sentence where her mood changes, with a tag like `[annoyed]`. The tag is never
-spoken or shown: it sets the mood the avatar acts in (face, posture, which animation plays) while she says
-what follows. Any other single word in square brackets is dropped from speech too, so a made-up tag such as
-`[sigh]` is never read aloud.
+A mood tag, such as `[annoyed]`, starts a reply or a sentence where her mood changes. It is never spoken or shown:
+it sets how the avatar acts (face, posture, animation) while she says what follows.
+
+A sound tag, such as `[sigh]` or `[laugh]`, sits inside a sentence. Chatterbox Turbo, the voice model, says it as a
+sound instead of reading the word. The text she speaks keeps these; anything shown (subtitle, console, phone chat)
+has them removed with `display()`.
+
+Any other single word in square brackets is dropped, so a made-up tag is never read aloud.
 """
 from __future__ import annotations
 
+import os
+import random
 import re
 
 MOODS = ("neutral", "happy", "excited", "sad", "annoyed", "angry", "curious", "tired")
-TAG = re.compile(r"\[([A-Za-z]{2,16})\]")
+
+# The non-verbal sounds in Chatterbox Turbo's vocabulary, and the ones the model is told it may use.
+SOUNDS = ("laugh", "chuckle", "sigh", "gasp", "groan", "cough", "sniff", "clear throat", "shush")
+MODEL_SOUNDS = ("laugh", "chuckle", "sigh", "gasp", "groan")
+
+# Turbo also has style tokens in its vocabulary ([happy], [angry], ...). Its README doesn't document them, so they
+# are an experiment: IFA_VOICE_STYLE=1 puts one in front of a sentence for moods that have one.
+STYLES = ("angry", "fear", "surprised", "whispering", "advertisement", "dramatic", "narration", "crying", "happy", "sarcastic")
+MOOD_STYLE = {"happy": "happy", "excited": "happy", "angry": "angry", "annoyed": "sarcastic", "curious": "surprised"}
+
+# IFA_MOOD_SOUNDS=1: when her mood changes to one of these, she sometimes makes the sound first (once per change).
+MOOD_SOUND = {"sad": "sigh", "tired": "sigh", "annoyed": "sigh", "happy": "chuckle", "excited": "laugh", "angry": "groan"}
+MOOD_SOUND_CHANCE = 0.35
+
+TAG = re.compile(r"\[(clear throat|[A-Za-z]{2,16})\]", re.IGNORECASE)
+_KNOWN_FOR_DISPLAY = re.compile(r"\[(?:" + "|".join(re.escape(t) for t in SOUNDS + STYLES) + r")\]", re.IGNORECASE)
 
 
 def framing() -> str:
     """The part of the system prompt that teaches the model to tag its replies."""
     names = " ".join(f"[{mood}]" for mood in MOODS)
+    sounds = " ".join(f"[{sound}]" for sound in MODEL_SOUNDS)
     return (
         f"Mood tags: begin every reply with one mood tag in square brackets, from: {names}. It sets how your face and "
         "body act while you say it, and is never spoken. Use [neutral] for plain answers and pick another mood only when "
-        "it really fits what you are saying. If your mood changes mid-reply, put the new tag before that sentence. "
+        "it really fits what you are saying. If your mood changes mid-reply, put the new tag before that sentence.\n"
+        f"Sound tags: very rarely, where a person would really make the sound, put one of {sounds} inside a sentence. "
+        "It is voiced as a sound, not read as a word. At most one per reply, and never as the first thing in a reply.\n"
         "Never write any other word in square brackets."
     )
 
 
 def split(text: str) -> list[tuple[str | None, str]]:
-    """Cut `text` at its tags: [(mood, words)], tags removed.
+    """Cut `text` at its mood tags: [(mood, words)], mood tags removed and sound tags kept in the words.
 
-    `mood` is None when nothing changed (text before any tag, or after a tag that isn't a mood). A tag with no
-    words after it gives (mood, "") so the change still counts.
+    `mood` is None when nothing changed (text before any mood tag, or after a tag that isn't a mood). A mood tag
+    with no words after it gives (mood, "") so the change still counts. Unknown tags are dropped.
     """
     pieces = TAG.split(text)  # text, tag, text, tag, text ...
-    result: list[tuple[str | None, str]] = []
-    first = pieces[0].strip()
-    if first:
-        result.append((None, first))
+    segments: list[list] = [[None, pieces[0]]]
     for tag, words in zip(pieces[1::2], pieces[2::2]):
-        mood = tag.lower() if tag.lower() in MOODS else None
-        words = words.strip()
-        if mood or words:
-            result.append((mood, words))
-    return result
+        name = " ".join(tag.lower().split())
+        if name in SOUNDS:
+            segments[-1][1] += f" [{name}] {words}"
+        elif name in MOODS:
+            segments.append([name, words])
+        else:
+            segments[-1][1] += f" {words}"
+    result = [(mood, " ".join(words.split())) for mood, words in segments]
+    return [(mood, words) for mood, words in result if mood or words]
+
+
+def display(text: str) -> str:
+    """`text` as it should be shown: without sound or style tags."""
+    return " ".join(_KNOWN_FOR_DISPLAY.sub("", text).split())
 
 
 def plain(text: str) -> str:
-    """`text` without its tags, for checks that read the words."""
-    return " ".join(words for _, words in split(text) if words)
+    """`text` without any tags, for checks that read the words."""
+    return display(" ".join(words for _, words in split(text) if words))
+
+
+def for_voice(words: str, mood: str, mood_changed: bool, rng: random.Random | None = None) -> str:
+    """The text to hand to the voice: `words`, plus the experimental style token and mood sound if they are switched on."""
+    rng = rng or random
+    spoken = words
+    if mood_changed and _switched_on("IFA_MOOD_SOUNDS") and mood in MOOD_SOUND and not TAG.search(words):
+        if rng.random() < MOOD_SOUND_CHANCE:
+            spoken = f"[{MOOD_SOUND[mood]}] {spoken}"
+    if _switched_on("IFA_VOICE_STYLE") and mood in MOOD_STYLE:  # every sentence: each is voiced on its own
+        spoken = f"[{MOOD_STYLE[mood]}] {spoken}"
+    return spoken
+
+
+def _switched_on(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
